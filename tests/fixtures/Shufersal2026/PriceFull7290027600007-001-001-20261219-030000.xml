@@ -1,0 +1,27 @@
+﻿<Root>
+  <ChainID>7290027600007</ChainID>
+  <SubChainID>001</SubChainID>
+  <StoreID>001</StoreID>
+  <BikoretNo>9</BikoretNo>
+  <Items>
+    <Item>
+      <PriceUpdateTime>2025-12-28T14:15:00</PriceUpdateTime>
+      <ItemCode>10900302814</ItemCode>
+      <LastSaleDateTime>2026-12-18T11:34:29</LastSaleDateTime>
+      <ItemType>1</ItemType>
+      <ItemName>ניילון נצמד 30ס"מ30* מטר</ItemName>
+      <ManufactureName>ריינולדס</ManufactureName>
+      <ManufactureCountry>CN</ManufactureCountry>
+      <ManufactureItemDescription>ניילון נצמד 30ס"מ*30 מטר</ManufactureItemDescription>
+      <UnitQty>מטרים</UnitQty>
+      <Quantity>30.00</Quantity>
+      <UnitOfMeasure>מטרים</UnitOfMeasure>
+      <bIsWeighted>0</bIsWeighted>
+      <QtyInPackage>1</QtyInPackage>
+      <ItemPrice>10.00</ItemPrice>
+      <UnitOfMeasurePrice>0.33</UnitOfMeasurePrice>
+      <AllowDiscount>1</AllowDiscount>
+      <ItemStatus />
+    </Item>
+  </Items>
+</Root>

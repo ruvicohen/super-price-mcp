@@ -32,6 +32,7 @@ ITEM_ALIASES = {
     "itemprice": "price",
     "unitofmeasureprice": "unit_price",
     "priceupdatedate": "price_updated_at",
+    "priceupdatetime": "price_updated_at",
 }
 
 STORE_ALIASES = {
@@ -239,8 +240,10 @@ def file_kind(name: str) -> str | None:
 
 def file_timestamp(name: str) -> str:
     """Best-effort sortable timestamp from a file name (YYYYMMDDHHMM...)."""
-    stamps = re.findall(r"(?<!\d)20\d{6,12}(?!\d)", name)
-    return "".join(stamps)
+    match = re.search(r"(?<!\d)(20\d{6})-?(\d{4,6})?(?!\d)", name)
+    if not match:
+        return ""
+    return match.group(1) + (match.group(2) or "").ljust(6, "0")
 
 
 def iter_files(folder: str | Path) -> Iterator[Path]:

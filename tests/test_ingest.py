@@ -44,7 +44,8 @@ def test_pick_latest_and_timestamp():
     stores_file, prices = pick_latest(FIX / "Shufersal")
     assert stores_file.name.startswith("Stores")
     assert prices[1].name.endswith("202612190200.xml")
-    assert file_timestamp("PriceFull7290027600007-001-202612190200.xml") == "202612190200"
+    assert file_timestamp("PriceFull7290027600007-001-202612190200.xml") == "20261219020000"
+    assert file_timestamp("PriceFull7290027600007-001-027-20261219-030000.xml") == "20261219030000"
 
 
 def test_file_regex():
@@ -55,7 +56,16 @@ def test_file_regex():
     assert rx.search("PriceFull7290058140886-039-202612190300.gz")
     assert rx.search("Stores7290058140886-000-202612190300.gz")
     assert not rx.search("PriceFull7290058140886-139-202612190300.gz")
+    assert rx.search("PriceFull7290027600007-001-039-20261219-030000.gz")
+    assert not rx.search("PriceFull7290027600007-001-027-20261219-030000.gz")
     assert file_regex("all") is None
+
+
+def test_store_id_from_name():
+    from pricemap.ingest.run import store_id_from_name
+
+    assert store_id_from_name("PriceFull7290027600007-001-027-20261219-030000.xml") == 27
+    assert store_id_from_name("PriceFull7290058140886-039-202612190300.xml") == 39
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="needs TEST_DATABASE_URL")
@@ -83,3 +93,21 @@ def test_load_and_history(monkeypatch):
         ingest_chain(conn, "RAMI_LEVY", [39], FIX / "RamiLevy", date(2026, 12, 21))
         tracked = conn.execute("SELECT count(*) FROM stores WHERE tracked").fetchone()[0]
         assert tracked == 2
+
+
+def test_city_name_from_cbs_code():
+    from pricemap.ingest.run import city_name
+
+    assert city_name("5000") == "תל אביב - יפו"
+    assert city_name("ירושלים") == "ירושלים"
+    assert city_name("99999") == "99999"
+
+
+def test_parse_real_shufersal_2026_format():
+    # Trimmed from a real Shufersal file: ChainID/StoreID casing, PriceUpdateTime, BOM.
+    parsed = parse_price_file(FIX / "Shufersal2026/PriceFull7290027600007-001-001-20261219-030000.xml")
+    assert parsed.chain_id == "7290027600007" and parsed.store_id == 1
+    item = parsed.items[0]
+    assert item.item_code == "10900302814" and item.price == Decimal("10.00")
+    assert item.manufacturer == "ריינולדס"
+    assert item.price_updated_at.year == 2025

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 import logging
+import re
 import sys
 import tempfile
 import traceback
@@ -59,7 +60,9 @@ def file_regex(stores) -> str | None:
     if not stores:
         return r"(?i)^stores?"
     ids = "|".join(str(s) for s in stores)
-    return rf"(?i)(^stores?|^pricefull\d*-0*(?:{ids})-)"
+    # The store id is the number right before the timestamp, e.g.
+    # PriceFull<chain>-<store>-202612190300 or PriceFull<chain>-<sub>-<store>-20261219-0300
+    return rf"(?i)(^stores?|^pricefull\d*-(?:\d+-)?0*(?:{ids})-20\d{{6}})"
 
 
 # --------------------------------------------------------------------------- download
@@ -109,14 +112,29 @@ def pick_latest(folder: Path):
 
 
 def store_id_from_name(name: str) -> int | None:
-    # PriceFull<chain id>-<store id>-<timestamp>...
-    parts = name.split("-")
-    if len(parts) < 2 or not parts[1].isdigit():
-        return None
-    return int(parts[1])
+    # PriceFull<chain>-<store>-<timestamp> or PriceFull<chain>-<sub>-<store>-<date>-<time>
+    match = re.search(r"-(\d+)-20\d{6}", name)
+    return int(match.group(1)) if match else None
 
 
 # --------------------------------------------------------------------------- load
+
+_CITIES: dict[int, str] | None = None
+
+
+def city_name(value: str | None) -> str | None:
+    """Some chains publish the CBS locality code instead of the city name."""
+    global _CITIES
+    if value is None or not value.strip().isdigit():
+        return value
+    if _CITIES is None:
+        import csv
+
+        path = Path(__file__).with_name("cities.csv")
+        with path.open(encoding="utf-8") as f:
+            _CITIES = {int(r["code"]): r["name"] for r in csv.DictReader(f)}
+    return _CITIES.get(int(value), value)
+
 
 
 def _copy_text(value) -> str:
@@ -144,7 +162,7 @@ def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, store
                    address = EXCLUDED.address, city = EXCLUDED.city,
                    zip_code = EXCLUDED.zip_code, updated_at = now()""",
             [
-                (chain_id, s.store_id, s.name, s.sub_chain, s.address, s.city, s.zip_code)
+                (chain_id, s.store_id, s.name, s.sub_chain, s.address, city_name(s.city), s.zip_code)
                 for s in stores
             ],
         )
