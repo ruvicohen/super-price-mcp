@@ -1,4 +1,4 @@
-# super-price-map
+# super-price-mcp
 
 An MCP server that returns supermarket shelf prices in Israel, so an agent
 (Claude or any MCP client) can track the products you care about.
