@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Root><XmlDocVersion>1.0</XmlDocVersion><DllVerNo/><LastUpdateDate>2026-12-19</LastUpdateDate><LastUpdateTime>03:00:00</LastUpdateTime><ChainId>7290058140886</ChainId><ChainName>רמי לוי</ChainName>
+<SubChains><SubChain><SubChainId>001</SubChainId><SubChainName>רמי לוי שיווק השקמה</SubChainName><Stores>
+<Store><StoreId>001</StoreId><BikoretNo>7</BikoretNo><StoreType>1</StoreType><StoreName>רמי לוי תלפיות</StoreName><Address>יד חרוצים 8</Address><City>ירושלים</City><ZipCode>0</ZipCode></Store>
+<Store><StoreId>039</StoreId><BikoretNo>7</BikoretNo><StoreType>1</StoreType><StoreName>רמי לוי מודיעין</StoreName><Address>ישפרו סנטר</Address><City>מודיעין</City><ZipCode>0</ZipCode></Store>
+</Stores></SubChain></SubChains></Root>

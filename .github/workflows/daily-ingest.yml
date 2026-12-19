@@ -1,0 +1,40 @@
+name: Daily price ingest
+
+on:
+  schedule:
+    - cron: "0 3 * * *"   # 05:00 Israel (winter), 06:00 (summer)
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: "Only this scraper (e.g. SHUFERSAL). Empty = all in config/tracked.yaml"
+        required: false
+        default: ""
+
+concurrency:
+  group: daily-ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          pip install ".[ingest]"
+          python -m playwright install --with-deps chromium
+      - name: Ingest
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TZ: Asia/Jerusalem
+        run: |
+          if [ -n "${{ inputs.chain }}" ]; then
+            python -m pricemap.ingest.run --chain "${{ inputs.chain }}"
+          else
+            python -m pricemap.ingest.run
+          fi

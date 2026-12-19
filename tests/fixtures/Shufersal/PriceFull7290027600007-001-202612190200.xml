@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root><ChainId>7290027600007</ChainId><SubChainId>001</SubChainId><StoreId>001</StoreId><BikoretNo>9</BikoretNo><DllVerNo>8.0.1.3</DllVerNo>
+<Items Count="3">
+<Item><PriceUpdateDate>2026-12-18 08:00</PriceUpdateDate><ItemCode>7290004131074</ItemCode><ItemType>1</ItemType><ItemName>חלב טרה 3% 1 ליטר</ItemName><ManufacturerName>טרה</ManufacturerName><ManufactureCountry>IL</ManufactureCountry><ManufacturerItemDescription>חלב</ManufacturerItemDescription><UnitQty>ליטר</UnitQty><Quantity>1.00</Quantity><bIsWeighted>0</bIsWeighted><UnitOfMeasure>ליטר</UnitOfMeasure><QtyInPackage>0</QtyInPackage><ItemPrice>6.90</ItemPrice><UnitOfMeasurePrice>6.90</UnitOfMeasurePrice><AllowDiscount>1</AllowDiscount><ItemStatus>1</ItemStatus></Item>
+<Item><PriceUpdateDate>2026-12-01 08:00</PriceUpdateDate><ItemCode>7290000066318</ItemCode><ItemType>1</ItemType><ItemName>במבה אסם 80 גרם</ItemName><ManufacturerName>אסם</ManufacturerName><UnitQty>גרמים</UnitQty><Quantity>80.00</Quantity><bIsWeighted>0</bIsWeighted><UnitOfMeasure>100 גרם</UnitOfMeasure><ItemPrice>5.20</ItemPrice><UnitOfMeasurePrice>6.50</UnitOfMeasurePrice></Item>
+<Item><PriceUpdateDate>2026-12-10 08:00</PriceUpdateDate><ItemCode>0000000000123</ItemCode><ItemName>עגבניות</ItemName><ManufacturerName></ManufacturerName><UnitQty>קילוגרמים</UnitQty><Quantity>1</Quantity><bIsWeighted>1</bIsWeighted><UnitOfMeasure>קילוגרם</UnitOfMeasure><ItemPrice>7.90</ItemPrice><UnitOfMeasurePrice>7.90</UnitOfMeasurePrice></Item>
+</Items></root>

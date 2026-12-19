@@ -1,0 +1,57 @@
+import os
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL"), reason="needs TEST_DATABASE_URL"
+)
+FIX = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="module")
+def loaded():
+    import psycopg
+
+    from pricemap.db import SCHEMA
+    from pricemap.ingest.run import ingest_chain
+
+    url = os.environ["TEST_DATABASE_URL"]
+    os.environ["DATABASE_URL"] = url
+    with psycopg.connect(url) as conn:
+        conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        conn.execute(SCHEMA)
+        conn.commit()
+        ingest_chain(conn, "SHUFERSAL", [1], FIX / "Shufersal", date.today())
+        ingest_chain(conn, "RAMI_LEVY", [39], FIX / "RamiLevy", date.today())
+    from pricemap.server import app
+
+    return app
+
+
+def test_tools(loaded):
+    app = loaded
+    assert {c["scraper"] for c in app.list_chains()} == {"SHUFERSAL", "RAMI_LEVY"}
+    assert len(app.find_stores(city="ירושלים")) == 2
+    assert len(app.find_stores(chain="SHUFERSAL", tracked_only=True)) == 1
+
+    found = app.search_products("חלב טרה")
+    assert found[0]["item_code"] == "7290004131074"
+    assert found[0]["min_price"] == 6.5 and found[0]["stores"] == 2
+    assert app.search_products("7290004131074")[0]["max_price"] == 6.9
+
+    prices = app.get_prices(["7290004131074"])
+    assert [p["chain_name"] for p in prices] == ["רמי לוי", "שופרסל"]
+    assert len(app.get_prices(["7290004131074"], city="מודיעין")) == 1
+
+    assert len(app.get_price_history("7290004131074")) == 2
+
+    app.add_to_watchlist("7290004131074", "חלב")
+    watch = app.get_watchlist()
+    assert watch[0]["min_price"] == 6.5 and watch[0]["cheapest_at"].startswith("רמי לוי")
+    app.remove_from_watchlist("7290004131074")
+    assert app.get_watchlist() == []
+
+    status = app.data_status()
+    assert status["totals"]["tracked_stores"] == 2

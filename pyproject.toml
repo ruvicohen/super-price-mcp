@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "super-price-map"
+version = "0.1.0"
+description = "MCP server for Israeli supermarket prices from the price transparency files"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "psycopg[binary]>=3.2,<4",
+    "lxml>=5.2,<6",
+    "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+server = ["mcp>=2.4,<3", "uvicorn>=0.30"]
+ingest = ["il-supermarket-scraper==1.1.5"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
