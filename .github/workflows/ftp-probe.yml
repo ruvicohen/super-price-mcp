@@ -9,4 +9,4 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: python tools/ftp_probe.py osherad RamiLevi Keshet yohananof
+      - run: pip install requests && python tools/ftp_probe.py osherad RamiLevi Keshet
