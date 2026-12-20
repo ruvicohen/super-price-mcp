@@ -1,0 +1,81 @@
+import os
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL"), reason="needs TEST_DATABASE_URL"
+)
+FIX = Path(__file__).parent / "fixtures"
+HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+
+
+def data(response):
+    import json
+
+    result = response.json()["result"]
+    if "structuredContent" in result:
+        value = result["structuredContent"]
+        return value.get("result", value)
+    texts = [json.loads(c["text"]) for c in result["content"]]
+    return texts[0] if len(texts) == 1 else texts
+
+
+def call(client, name, args, key):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": args}}
+    return client.post(f"/mcp?key={key}", json=body, headers=HEADERS)
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    import psycopg
+    from starlette.testclient import TestClient
+
+    from pricemap.db import SCHEMA
+    from pricemap.ingest.run import ingest_chain
+
+    url = os.environ["TEST_DATABASE_URL"]
+    monkeypatch.setenv("DATABASE_URL", url)
+    with psycopg.connect(url) as conn:
+        conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        conn.execute(SCHEMA)
+        conn.commit()
+        ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date.today())
+    from pricemap.server import app as server
+
+    monkeypatch.setattr(server, "PER_MINUTE_LIMIT", 1000)
+    with TestClient(server.ApiKeyMiddleware(server.mcp.streamable_http_app(
+            stateless_http=True, json_response=True, host="0.0.0.0"), "admin-secret")) as c:
+        yield c
+
+
+def test_keys_limits_and_private_watchlists(client):
+    assert client.get("/health").status_code == 200
+    assert call(client, "data_status", {}, "wrong").status_code == 401
+
+    r = call(client, "create_api_key", {"name": "dani", "daily_limit": 3}, "admin-secret")
+    key = data(r)["key"]
+    assert key.startswith("spm_")
+
+    # A user key cannot manage keys.
+    r = call(client, "create_api_key", {"name": "x"}, key)
+    assert r.json()["result"]["isError"] is True
+
+    # Watchlists are per key.
+    call(client, "add_to_watchlist", {"item_code": "7290004131074"}, key)
+    mine = call(client, "get_watchlist", {}, "admin-secret").json()["result"]
+    assert mine["content"] == [] or data(call(client, "get_watchlist", {}, "admin-secret")) == []
+
+    # The 3rd tool call of the day is allowed, the 4th refused; the admin key has no limit.
+    assert call(client, "data_status", {}, key).status_code == 200
+    assert call(client, "data_status", {}, key).status_code == 429
+    assert call(client, "data_status", {}, "admin-secret").status_code == 200
+
+    keys = data(call(client, "list_api_keys", {}, "admin-secret"))
+    keys = keys if isinstance(keys, list) else [keys]
+    assert keys[0]["calls_today"] == 3
+
+    call(client, "update_api_key", {"name": "dani", "active": False}, "admin-secret")
+    assert call(client, "data_status", {}, key).status_code == 401

@@ -64,10 +64,39 @@ CREATE TABLE IF NOT EXISTS price_changes (
 );
 CREATE INDEX IF NOT EXISTS price_changes_item_idx ON price_changes (item_code, changed_on);
 
+-- Each API key has its own watchlist; the admin key (MCP_API_KEY) is 'admin'.
 CREATE TABLE IF NOT EXISTS watchlist (
-    item_code   TEXT PRIMARY KEY,
+    owner       TEXT NOT NULL DEFAULT 'admin',
+    item_code   TEXT NOT NULL,
     label       TEXT,
-    added_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    added_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (owner, item_code)
+);
+-- Upgrade the first version, where the watchlist had no owner.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'watchlist' AND column_name = 'owner') THEN
+        ALTER TABLE watchlist ADD COLUMN owner TEXT NOT NULL DEFAULT 'admin';
+        ALTER TABLE watchlist DROP CONSTRAINT watchlist_pkey;
+        ALTER TABLE watchlist ADD PRIMARY KEY (owner, item_code);
+    END IF;
+END $$;
+
+-- Keys for other users. Only the sha256 of a key is stored.
+CREATE TABLE IF NOT EXISTS api_keys (
+    key_hash     TEXT PRIMARY KEY,
+    name         TEXT NOT NULL UNIQUE,
+    daily_limit  INTEGER NOT NULL,
+    active       BOOLEAN NOT NULL DEFAULT true,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS api_usage (
+    key_hash  TEXT NOT NULL,
+    day       DATE NOT NULL,
+    calls     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key_hash, day)
 );
 
 CREATE TABLE IF NOT EXISTS ingest_runs (

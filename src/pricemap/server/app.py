@@ -6,19 +6,26 @@ alerting and deciding is left to the agent that calls it.
 
 from __future__ import annotations
 
+import contextvars
+import hashlib
 import hmac
+import json
 import os
+import secrets
+import time
+from collections import defaultdict, deque
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 import psycopg
+from anyio import to_thread
 from psycopg.rows import dict_row
 from mcp.server.mcpserver import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from pricemap.db import database_url
+from pricemap.db import connect, database_url, init_schema
 
 INSTRUCTIONS = """\
 Supermarket prices in Israel, from the files that chains must publish under the
@@ -32,6 +39,12 @@ search in Hebrew."""
 mcp = MCPServer(name="super-price-map", instructions=INSTRUCTIONS, version="0.1.0")
 
 MAX_LIMIT = 500
+ADMIN = "admin"
+DEFAULT_DAILY_LIMIT = 200
+PER_MINUTE_LIMIT = int(os.environ.get("PER_MINUTE_LIMIT", "30"))
+
+# Who is calling: "admin" for MCP_API_KEY, otherwise the name of their key.
+current_user: contextvars.ContextVar[str] = contextvars.ContextVar("current_user", default=ADMIN)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -248,12 +261,13 @@ def get_price_history(
 
 @mcp.tool()
 def add_to_watchlist(item_code: str, label: str | None = None) -> dict:
-    """Add an item code to the personal watchlist."""
+    """Add an item code to your watchlist (each API key has its own)."""
     code = _codes([item_code])[0]
     query(
-        """INSERT INTO watchlist (item_code, label) VALUES (%(code)s, %(label)s)
-           ON CONFLICT (item_code) DO UPDATE SET label = COALESCE(EXCLUDED.label, watchlist.label)""",
-        {"code": code, "label": label},
+        """INSERT INTO watchlist (owner, item_code, label) VALUES (%(owner)s, %(code)s, %(label)s)
+           ON CONFLICT (owner, item_code)
+           DO UPDATE SET label = COALESCE(EXCLUDED.label, watchlist.label)""",
+        {"owner": current_user.get(), "code": code, "label": label},
         write=True,
     )
     return {"item_code": code, "label": label, "watching": True}
@@ -261,9 +275,13 @@ def add_to_watchlist(item_code: str, label: str | None = None) -> dict:
 
 @mcp.tool()
 def remove_from_watchlist(item_code: str) -> dict:
-    """Remove an item code from the watchlist."""
+    """Remove an item code from your watchlist."""
     code = _codes([item_code])[0]
-    query("DELETE FROM watchlist WHERE item_code = %(code)s", {"code": code}, write=True)
+    query(
+        "DELETE FROM watchlist WHERE owner = %(owner)s AND item_code = %(code)s",
+        {"owner": current_user.get(), "code": code},
+        write=True,
+    )
     return {"item_code": code, "watching": False}
 
 
@@ -276,7 +294,7 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
                 SELECT p.item_code, p.item_name, x.agorot, c.name AS chain_name,
                        coalesce(s.name, x.store_id::text) AS store_name, s.city
                 FROM watchlist wl
-                JOIN products p ON p.item_code = wl.item_code
+                JOIN products p ON p.item_code = wl.item_code AND wl.owner = %(owner)s
                 JOIN chains c ON c.chain_id = p.chain_id
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
@@ -291,9 +309,75 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
                    (SELECT max(h.changed_on) FROM price_changes h
                     WHERE h.item_code = w.item_code) AS last_change
             FROM watchlist w LEFT JOIN sp ON sp.item_code = w.item_code
+            WHERE w.owner = %(owner)s
             GROUP BY w.item_code, w.label, w.added_at ORDER BY w.added_at""",
-        {"chain": chain, "city": city},
+        {"chain": chain, "city": city, "owner": current_user.get()},
     )
+
+
+# --------------------------------------------------------------------------- api keys
+
+
+def _hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _require_admin() -> None:
+    if current_user.get() != ADMIN:
+        raise PermissionError("Only the owner's key (MCP_API_KEY) can manage API keys.")
+
+
+@mcp.tool()
+def create_api_key(name: str, daily_limit: int = DEFAULT_DAILY_LIMIT) -> dict:
+    """Owner only. Create an API key for another person, limited to
+    `daily_limit` tool calls a day. The key is shown only once."""
+    _require_admin()
+    name = name.strip()
+    if not name or name == ADMIN:
+        raise ValueError("Choose another name.")
+    key = "spm_" + secrets.token_urlsafe(24)
+    query(
+        """INSERT INTO api_keys (key_hash, name, daily_limit) VALUES (%(h)s, %(name)s, %(limit)s)""",
+        {"h": _hash(key), "name": name, "limit": max(1, int(daily_limit))},
+        write=True,
+    )
+    base = os.environ.get("RENDER_EXTERNAL_URL", "https://<your-service>.onrender.com")
+    return {
+        "name": name,
+        "daily_limit": max(1, int(daily_limit)),
+        "per_minute_limit": PER_MINUTE_LIMIT,
+        "key": key,
+        "connector_url": f"{base}/mcp?key={key}",
+    }
+
+
+@mcp.tool()
+def list_api_keys() -> list[dict]:
+    """Owner only. API keys with their limit and calls today and in the last 7 days."""
+    _require_admin()
+    return query(
+        """SELECT k.name, k.daily_limit, k.active, k.created_at,
+                  coalesce(sum(u.calls) FILTER (WHERE u.day = current_date), 0) AS calls_today,
+                  coalesce(sum(u.calls) FILTER (WHERE u.day > current_date - 7), 0) AS calls_7_days
+           FROM api_keys k LEFT JOIN api_usage u USING (key_hash)
+           GROUP BY k.key_hash ORDER BY k.created_at"""
+    )
+
+
+@mcp.tool()
+def update_api_key(name: str, daily_limit: int | None = None, active: bool | None = None) -> dict:
+    """Owner only. Change a key's daily limit, or turn it off (active=false) or on."""
+    _require_admin()
+    rows = query(
+        """UPDATE api_keys SET daily_limit = coalesce(%(limit)s, daily_limit),
+                  active = coalesce(%(active)s, active)
+           WHERE name = %(name)s RETURNING name, daily_limit, active""",
+        {"name": name, "limit": daily_limit, "active": active},
+        write=True,
+    )
+    if not rows:
+        raise ValueError(f"No key named {name!r}.")
+    return rows[0]
 
 
 # --------------------------------------------------------------------------- http app
@@ -304,28 +388,128 @@ async def health(_: Request) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+def _count_tool_calls(body: bytes) -> int:
+    try:
+        payload = json.loads(body or b"null")
+    except ValueError:
+        return 0
+    messages = payload if isinstance(payload, list) else [payload]
+    return sum(1 for m in messages if isinstance(m, dict) and m.get("method") == "tools/call")
+
+
+def _charge(key_hash: str, calls: int) -> tuple[str | None, str | None]:
+    """Look up a user key and count its calls. Returns (user name, error)."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT name, daily_limit, active FROM api_keys WHERE key_hash = %s", (key_hash,)
+        ).fetchone()
+        if row is None or not row[2]:
+            return None, "unauthorized"
+        name, daily_limit, _ = row
+        if calls == 0:
+            return name, None
+        used = conn.execute(
+            """INSERT INTO api_usage (key_hash, day, calls) VALUES (%s, current_date, %s)
+               ON CONFLICT (key_hash, day) DO UPDATE SET calls = api_usage.calls + EXCLUDED.calls
+               RETURNING calls""",
+            (key_hash, calls),
+        ).fetchone()[0]
+        if used > daily_limit:
+            conn.rollback()
+            return name, f"daily limit of {daily_limit} tool calls reached, try again tomorrow"
+        conn.commit()
+    return name, None
+
+
 class ApiKeyMiddleware:
-    """Require MCP_API_KEY as a Bearer token or as ?key=... (when it is set)."""
+    """Authenticate every request except /health.
+
+    MCP_API_KEY is the owner's key: no limits. Keys created with create_api_key
+    are limited per day (tool calls) and per minute (requests). The key is sent
+    as a Bearer token or as ?key=... in the URL. Without MCP_API_KEY set, the
+    server is open (local development).
+    """
 
     def __init__(self, app, api_key: str | None):
         self.app = app
         self.api_key = api_key
+        self.recent: dict[str, deque] = defaultdict(deque)
+
+    def _too_fast(self, key_hash: str) -> bool:
+        now = time.monotonic()
+        window = self.recent[key_hash]
+        while window and now - window[0] > 60:
+            window.popleft()
+        if len(window) >= PER_MINUTE_LIMIT:
+            return True
+        window.append(now)
+        return False
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not self.api_key or scope.get("path") == "/health":
+        if scope["type"] != "http" or scope.get("path") == "/health":
             return await self.app(scope, receive, send)
-        request = Request(scope)
+        if not self.api_key:
+            token = current_user.set(ADMIN)
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                current_user.reset(token)
+
+        request = Request(scope, receive)
         supplied = request.query_params.get("key", "")
         auth = request.headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             supplied = auth[7:].strip()
-        if not hmac.compare_digest(supplied.encode(), self.api_key.encode()):
-            response = JSONResponse({"error": "unauthorized"}, status_code=401)
-            return await response(scope, receive, send)
-        return await self.app(scope, receive, send)
+
+        if supplied and hmac.compare_digest(supplied.encode(), self.api_key.encode()):
+            user = ADMIN
+        elif supplied:
+            key_hash = _hash(supplied)
+            if self._too_fast(key_hash):
+                return await _error(scope, receive, send, 429, f"more than {PER_MINUTE_LIMIT} requests a minute")
+            body = await request.body() if scope.get("method") == "POST" else b""
+            user, error = await to_thread.run_sync(_charge, key_hash, _count_tool_calls(body))
+            if error:
+                status = 401 if user is None else 429
+                return await _error(scope, receive, send, status, error)
+            receive = _replay(body)
+        else:
+            user = None
+        if user is None:
+            return await _error(scope, receive, send, 401, "unauthorized")
+
+        token = current_user.set(user)
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            current_user.reset(token)
+
+
+def _replay(body: bytes):
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    return receive
+
+
+async def _error(scope, receive, send, status: int, message: str):
+    response = JSONResponse({"error": message}, status_code=status)
+    return await response(scope, receive, send)
 
 
 def create_app():
+    if os.environ.get("DATABASE_URL"):
+        try:
+            with connect() as conn:
+                init_schema(conn)
+        except Exception as exc:  # the server still starts; tools report DB errors
+            print(f"schema init failed: {exc}")
     app = mcp.streamable_http_app(stateless_http=True, json_response=True, host="0.0.0.0")
     return ApiKeyMiddleware(app, os.environ.get("MCP_API_KEY"))
 

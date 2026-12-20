@@ -27,9 +27,23 @@ GitHub Actions (daily 05:00 IL)          Render web service
 | `compare_chains(item_codes, city)` | Min/max/average price per chain |
 | `get_store_prices(chain, store_id, query_text)` | Products and prices of one store |
 | `get_price_history(item_code, chain, store_ids, days)` | Price changes per store |
-| `add_to_watchlist` / `remove_from_watchlist` / `get_watchlist` | Personal list of items with today's min/max and cheapest store |
+| `add_to_watchlist` / `remove_from_watchlist` / `get_watchlist` | Personal list (per key) with today's min/max and cheapest store |
+| `create_api_key` / `list_api_keys` / `update_api_key` | Owner only: keys for other people |
 
 Prices are shelf prices in ILS without promotions.
+
+## Sharing with other people
+
+`MCP_API_KEY` is the owner's key, with no limits. To let someone else use the
+server, ask your agent (connected with the owner's key) to run:
+
+- `create_api_key(name, daily_limit=200)`: returns their key and connector URL (shown once)
+- `list_api_keys()`: each key's limit and calls today and in the last 7 days
+- `update_api_key(name, daily_limit, active)`: change the limit or turn a key off
+
+Other keys are limited to `daily_limit` tool calls a day and 30 requests a
+minute (`PER_MINUTE_LIMIT` env var), and each key has its own watchlist. Only
+the owner's key can manage keys.
 
 ## What is collected
 
@@ -78,4 +92,4 @@ TEST_DATABASE_URL=postgresql://... pytest
 - `chains`, `stores`
 - `products`: one row per chain and item code; `store_ids[i]` sells it at `prices[i]` agorot
 - `price_changes`: per chain, item and day, only the stores whose price changed
-- `watchlist`, `ingest_runs`
+- `watchlist` (per key), `api_keys` (sha256 of each key), `api_usage`, `ingest_runs`
