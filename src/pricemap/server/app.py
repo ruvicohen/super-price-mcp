@@ -241,15 +241,16 @@ def get_price_history(
     store_ids: list[int] | None = None,
     days: int = 90,
 ) -> list[dict]:
-    """Price changes of one item in the last `days` days. Each row is a price
-    that started on changed_on in that store and held until its next row. The
-    first row of a store is the price when collection began."""
+    """Price changes of one item in the last `days` days: on changed_on the
+    price in that store went from old_price to price. No row means the price
+    did not change since collection began (see get_prices for today's price)."""
     return query(
-        f"""SELECT h.changed_on, x.agorot / 100.0 AS price,
+        f"""SELECT h.changed_on, x.old_agorot / 100.0 AS old_price, x.agorot / 100.0 AS price,
                    c.chain_id, c.name AS chain_name, x.store_id, s.name AS store_name, s.city
             FROM price_changes h
             JOIN chains c USING (chain_id)
-            CROSS JOIN LATERAL unnest(h.store_ids, h.prices) AS x(store_id, agorot)
+            CROSS JOIN LATERAL unnest(h.store_ids, h.prices, h.old_prices)
+                AS x(store_id, agorot, old_agorot)
             LEFT JOIN stores s ON s.chain_id = h.chain_id AND s.store_id = x.store_id
             WHERE h.item_code = %(code)s AND {CHAIN_FILTER} AND {STORE_FILTER}
               AND h.changed_on >= current_date - %(days)s::int

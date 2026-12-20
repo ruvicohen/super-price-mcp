@@ -60,9 +60,9 @@ def test_merge_carries_over_missing_stores():
 
     merged, changed = merge({1: 500, 2: 650}, {1: 500, 2: 600, 3: 700, 4: 800}, carry_stores={3})
     assert merged == {1: 500, 2: 650, 3: 700}  # store 4 sent a file without the item
-    assert changed == {2: 650}
+    assert changed == {2: (600, 650)}
     merged, changed = merge({1: 500}, None, set())
-    assert changed == {1: 500}
+    assert changed == {}  # a first price is not a change
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="needs TEST_DATABASE_URL")
@@ -80,10 +80,16 @@ def test_load_and_history(tmp_path):
         conn.commit()
 
         s = ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 19))
-        assert s["stores"] == 2 and s["products"] == 3 and s["prices"] == 3 and s["changes"] == 3
+        assert s["stores"] == 2 and s["products"] == 3 and s["prices"] == 3 and s["changes"] == 0
         # A second run on the same day keeps that day's changes.
+        conn.execute("UPDATE products SET prices = '{100}' WHERE item_code = '123'")
+        conn.commit()
         ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 19))
-        assert conn.execute("SELECT count(*) FROM price_changes").fetchone()[0] == 3
+        assert conn.execute("SELECT store_ids, prices, old_prices FROM price_changes").fetchall() == [
+            ([1], [790], [100])
+        ]
+        ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 19))
+        assert conn.execute("SELECT old_prices FROM price_changes").fetchone()[0] == [100]
         # Same prices next day: no changes.
         s = ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 20))
         assert s["changes"] == 0
@@ -95,7 +101,9 @@ def test_load_and_history(tmp_path):
             "SELECT store_ids, prices, min_price FROM products WHERE item_code = '7290004131074'"
         ).fetchone()
         assert row == ([1], [690], Decimal("6.90"))
-        assert conn.execute("SELECT count(*) FROM price_changes").fetchone()[0] == 4
+        assert conn.execute(
+            "SELECT prices, old_prices FROM price_changes WHERE changed_on = '2026-12-21'"
+        ).fetchone() == ([690], [999])
 
         # A day without store 1's file keeps its prices (store is still listed).
         only_stores = tmp_path / "Shufersal"

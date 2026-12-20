@@ -45,7 +45,7 @@ def test_tools(loaded):
     assert [p["chain_name"] for p in prices] == ["רמי לוי", "שופרסל"]
     assert len(app.get_prices(["7290004131074"], city="מודיעין")) == 1
 
-    assert len(app.get_price_history("7290004131074")) == 2
+    assert app.get_price_history("7290004131074") == []  # no change yet
 
     app.add_to_watchlist("7290004131074", "חלב")
     watch = app.get_watchlist()

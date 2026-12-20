@@ -187,15 +187,15 @@ def merge(
     """Merge today's {store: price} with the previous one.
 
     Stores that had no file today keep their previous price when they are in
-    ``carry_stores``. Returns (merged, changed) where changed holds the stores
-    whose price is new or different.
+    ``carry_stores``. Returns (merged, changed) where changed maps each store
+    whose price changed to (old price, new price).
     """
     merged = dict(today)
-    if previous:
-        for store, price in previous.items():
-            if store not in merged and store in carry_stores:
-                merged[store] = price
-    changed = {s: p for s, p in today.items() if not previous or previous.get(s) != p}
+    previous = previous or {}
+    for store, price in previous.items():
+        if store not in merged and store in carry_stores:
+            merged[store] = price
+    changed = {s: (previous[s], p) for s, p in today.items() if s in previous and previous[s] != p}
     return merged, changed
 
 
@@ -279,9 +279,8 @@ def load_products(conn, chain_id: str, products: dict[str, Packed], stores_seen:
             )
             pairs += len(store_ids)
             if changed:
-                ch = sorted(changed)
-                change_rows.append((chain_id, code, today, ch, [changed[s] for s in ch]))
-                changes += len(ch)
+                change_rows.append((code, changed))
+                changes += len(changed)
 
         # Products no store listed today stay only in stores that had no file today.
         stale_codes = []
@@ -324,20 +323,30 @@ def load_products(conn, chain_id: str, products: dict[str, Packed], stores_seen:
                 (chain_id, stale_codes),
             )
         # A second run on the same day adds to that day's change rows.
+        # The old price of a second run's change is the first run's old price.
         cur.execute(
             """DELETE FROM price_changes WHERE chain_id = %s AND changed_on = %s
-               RETURNING item_code, store_ids, prices""",
+               RETURNING item_code, store_ids, prices, old_prices""",
             (chain_id, today),
         )
-        day_changes = {code: dict(zip(sids, prs)) for code, sids, prs in cur.fetchall()}
-        for _, code, _, sids, prs in change_rows:
-            day_changes.setdefault(code, {}).update(zip(sids, prs))
+        day_changes = {
+            code: {s: (o, p) for s, p, o in zip(sids, prs, olds)}
+            for code, sids, prs, olds in cur.fetchall()
+        }
+        for code, changed in change_rows:
+            day = day_changes.setdefault(code, {})
+            for store, (old, new) in changed.items():
+                day[store] = (day[store][0] if store in day else old, new)
         with cur.copy(
-            "COPY price_changes (chain_id, item_code, changed_on, store_ids, prices) FROM STDIN"
+            "COPY price_changes (chain_id, item_code, changed_on, store_ids, prices, old_prices) FROM STDIN"
         ) as copy:
             for code, by_store in day_changes.items():
+                by_store = {s: v for s, v in by_store.items() if v[0] != v[1]}
+                if not by_store:
+                    continue
                 sids = sorted(by_store)
-                copy.write_row((chain_id, code, today, sids, [by_store[x] for x in sids]))
+                copy.write_row((chain_id, code, today, sids, [by_store[x][1] for x in sids],
+                                [by_store[x][0] for x in sids]))
         cur.execute("DROP TABLE incoming")
     return len(product_rows), pairs, changes
 

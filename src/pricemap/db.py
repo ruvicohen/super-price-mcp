@@ -52,16 +52,20 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE INDEX IF NOT EXISTS products_item_idx ON products (item_code);
 CREATE INDEX IF NOT EXISTS products_name_trgm_idx ON products USING gin (item_name gin_trgm_ops);
 
--- Price changes: for each product and day, only the stores whose price changed
--- (or that started selling it). The first day of a product holds every store.
+-- Price changes: for each product and day, only the stores whose price changed,
+-- with the old and the new price (agorot). A store's first price is not a change.
 CREATE TABLE IF NOT EXISTS price_changes (
     chain_id    TEXT NOT NULL,
     item_code   TEXT NOT NULL,
     changed_on  DATE NOT NULL,
     store_ids   INTEGER[] NOT NULL,
     prices      INTEGER[] NOT NULL,
+    old_prices  INTEGER[],
     PRIMARY KEY (chain_id, item_code, changed_on)
 );
+-- Upgrade: the first version also saved every first price, which doubled the size.
+ALTER TABLE price_changes ADD COLUMN IF NOT EXISTS old_prices INTEGER[];
+DELETE FROM price_changes WHERE old_prices IS NULL;
 CREATE INDEX IF NOT EXISTS price_changes_item_idx ON price_changes (item_code, changed_on);
 
 -- Each API key has its own watchlist; the admin key (MCP_API_KEY) is 'admin'.
