@@ -9,5 +9,11 @@
 #   - RAMI_LEVY
 chains: all
 
-# Chains to skip, e.g. when a chain's site is down for a long time.
-exclude: []
+# Chains to skip. These four refuse GitHub's servers (403 / login errors on
+# 2026-12-20), probably because they only serve Israeli addresses. To collect
+# them, run deploy/gcp-israel.sh (a daily job in Google Cloud, Tel Aviv).
+exclude:
+  - HAZI_HINAM
+  - NETIV_HASED
+  - SUPER_PHARM
+  - YELLOW
