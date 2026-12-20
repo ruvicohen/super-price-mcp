@@ -63,7 +63,7 @@ plus about 20 MB of history on the first day. History keeps only changes.
    runs every day by itself.
 4. **Render**: New > Blueprint > this repo. Paste `DATABASE_URL` when asked.
    Render generates `MCP_API_KEY`; copy it from the service's Environment tab.
-5. **Connect the agent** to `https://<service>.onrender.com/mcp` with header
+5. **Connect the agent** to `https://<service>.onrender.com/mcp`. In claude.ai: Add custom connector, sign-in method **API key**, paste `MCP_API_KEY`. Other clients: header
    `Authorization: Bearer <MCP_API_KEY>`, or, for clients that only take a URL,
    `https://<service>.onrender.com/mcp?key=<MCP_API_KEY>`.
 

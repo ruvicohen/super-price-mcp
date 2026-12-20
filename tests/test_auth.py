@@ -79,3 +79,16 @@ def test_keys_limits_and_private_watchlists(client):
 
     call(client, "update_api_key", {"name": "dani", "active": False}, "admin-secret")
     assert call(client, "data_status", {}, key).status_code == 401
+
+
+def test_key_in_headers_and_unencoded_plus(client, monkeypatch):
+    from pricemap.server import app as server
+
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    mw = client.app
+    monkeypatch.setattr(mw, "api_key", "a+b/c=")
+    assert client.post("/mcp", json=body, headers={**HEADERS, "Authorization": "Bearer a+b/c="}).status_code == 200
+    assert client.post("/mcp", json=body, headers={**HEADERS, "X-API-Key": "a+b/c="}).status_code == 200
+    assert client.post("/mcp?key=a+b/c=", json=body, headers=HEADERS).status_code == 200
+    r = client.post("/mcp", json=body, headers=HEADERS)
+    assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Bearer")

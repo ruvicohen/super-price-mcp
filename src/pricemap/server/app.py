@@ -424,6 +424,9 @@ def _charge(key_hash: str, calls: int) -> tuple[str | None, str | None]:
 class ApiKeyMiddleware:
     """Authenticate every request except /health.
 
+    The key is accepted as "Authorization: Bearer <key>", "X-API-Key: <key>"
+    or ?key=<key>.
+
     MCP_API_KEY is the owner's key: no limits. Keys created with create_api_key
     are limited per day (tool calls) and per minute (requests). The key is sent
     as a Bearer token or as ?key=... in the URL. Without MCP_API_KEY set, the
@@ -456,10 +459,13 @@ class ApiKeyMiddleware:
                 current_user.reset(token)
 
         request = Request(scope, receive)
-        supplied = request.query_params.get("key", "")
+        # A "+" in ?key= arrives as a space when the URL was not encoded.
+        supplied = request.query_params.get("key", "").replace(" ", "+")
         auth = request.headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             supplied = auth[7:].strip()
+        elif request.headers.get("x-api-key"):
+            supplied = request.headers["x-api-key"].strip()
 
         if supplied and hmac.compare_digest(supplied.encode(), self.api_key.encode()):
             user = ADMIN
@@ -499,7 +505,8 @@ def _replay(body: bytes):
 
 
 async def _error(scope, receive, send, status: int, message: str):
-    response = JSONResponse({"error": message}, status_code=status)
+    headers = {"WWW-Authenticate": 'Bearer realm="super-price-mcp"'} if status == 401 else None
+    response = JSONResponse({"error": message}, status_code=status, headers=headers)
     return await response(scope, receive, send)
 
 
