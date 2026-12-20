@@ -63,6 +63,10 @@ def test_tools(loaded):
     assert {p["chain_name"] for p in promos} == {"שופרסל", "רמי לוי"}
     shufersal = next(p for p in promos if p["chain_name"] == "שופרסל")
     assert shufersal["discounted_price"] == 12.0 and shufersal["regular_min_price"] == 6.9
+    assert shufersal["regular_price"] == 6.9 and shufersal["percent_off"] == 13.0
+    best = app.get_promotions(chain="SHUFERSAL", sort_by="discount", min_percent_off=10)
+    assert [p["percent_off"] for p in best] == [13.0]
+    assert app.get_promotions(chain="SHUFERSAL", min_percent_off=50) == []
     assert len(app.get_promotions(item_codes=["7290004131074"], include_club_only=False)) == 1
     assert app.get_promotions(query_text="במבה") == []  # only a coupon, hidden by default
     assert len(app.get_promotions(query_text="במבה", include_coupons=True)) == 1

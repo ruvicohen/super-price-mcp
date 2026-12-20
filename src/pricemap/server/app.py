@@ -273,6 +273,8 @@ def get_promotions(
     store_ids: list[int] | None = None,
     include_club_only: bool = True,
     include_coupons: bool = False,
+    sort_by: str = "stores",
+    min_percent_off: float | None = None,
     limit: int = 50,
 ) -> list[dict]:
     """Promotions running today. Filter by item codes, by words in the
@@ -281,9 +283,17 @@ def get_promotions(
     discounted_price is the price for min_qty units (e.g. 2 for 12.00),
     discounted_unit_price is per unit. is_club_only means a club card is
     needed. With item_codes, regular_min_price/regular_max_price show the
-    chain's usual shelf price of the first matching item, for comparison."""
+    chain's usual shelf price of the first matching item, for comparison.
+
+    regular_price is the usual shelf price of the promotion's first item at
+    its stores (median) and percent_off how much cheaper one unit is with the
+    promotion. To find the real big deals use sort_by="discount" (biggest
+    percent_off first) and e.g. min_percent_off=30; sort_by="stores" (default)
+    puts the promotions that run in the most stores first."""
     codes = _codes(item_codes or [])
     words = [w for w in (query_text or "").split() if w]
+    order = ("pr.percent_off DESC NULLS LAST, cardinality(pr.store_ids) DESC"
+             if sort_by == "discount" else "cardinality(pr.store_ids) DESC, pr.ends_at")
     return query(
         f"""WITH named AS (
                 SELECT array_agg(DISTINCT item_code) AS codes FROM (
@@ -297,6 +307,7 @@ def get_promotions(
                    pr.starts_at, pr.ends_at, pr.is_club_only, pr.club, pr.is_coupon,
                    pr.min_qty, pr.max_qty, pr.discounted_price, pr.discounted_unit_price,
                    pr.discount_rate, pr.min_purchase_amount,
+                   pr.regular_price, pr.percent_off,
                    cardinality(pr.item_codes) AS items_count, pr.item_codes[1:30] AS item_codes,
                    cardinality(pr.store_ids) AS stores_count,
                    (SELECT count(*) FROM unnest(pr.store_ids) sid
@@ -326,9 +337,10 @@ def get_promotions(
                     SELECT 1 FROM unnest(pr.store_ids) sid
                     JOIN stores s ON s.chain_id = pr.chain_id AND s.store_id = sid
                     WHERE {CITY_FILTER}))
-            ORDER BY cardinality(pr.store_ids) DESC, pr.ends_at
+              AND (%(min_off)s::numeric IS NULL OR pr.percent_off >= %(min_off)s::numeric)
+            ORDER BY {order}
             LIMIT %(limit)s""",
-        {"codes": codes, "words": words, "chain": chain, "city": city, "store_ids": store_ids,
+        {"min_off": min_percent_off, "codes": codes, "words": words, "chain": chain, "city": city, "store_ids": store_ids,
          "club": include_club_only, "coupons": include_coupons, "limit": _limit(limit)},
     )
 

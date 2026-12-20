@@ -393,7 +393,39 @@ def load_promotions(conn, chain_id: str, promos: dict[str, tuple], today: date) 
                     p.discounted_unit_price, p.discount_rate, p.min_purchase_amount,
                     p.item_codes, store_ids, today,
                 ))
+        set_promo_discounts(cur, chain_id)
     return len(promos)
+
+
+def set_promo_discounts(cur, chain_id: str) -> None:
+    """Compare each promotion's price per unit (discounted_price / min_qty)
+    with the median shelf price of its first item at the promotion's stores.
+    percent_off stays empty when the numbers don't make sense (over 90%,
+    usually a weighed item or a bundle of different products)."""
+    cur.execute(
+        """UPDATE promotions pr SET regular_price = r.price,
+                  percent_off = CASE
+                      WHEN pr.discounted_price IS NULL OR r.price IS NULL OR r.price <= 0 THEN NULL
+                      ELSE round(100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
+                                        / r.price), 1) END
+           FROM (
+               SELECT pr2.promotion_id,
+                      round((percentile_cont(0.5) WITHIN GROUP (ORDER BY u.agorot) / 100.0)::numeric, 2)
+                          AS price
+               FROM promotions pr2
+               JOIN products p ON p.chain_id = pr2.chain_id AND p.item_code = pr2.item_codes[1]
+               CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS u(store_id, agorot)
+               WHERE pr2.chain_id = %(chain)s AND u.store_id = ANY(pr2.store_ids)
+               GROUP BY pr2.promotion_id
+           ) r
+           WHERE pr.chain_id = %(chain)s AND pr.promotion_id = r.promotion_id""",
+        {"chain": chain_id},
+    )
+    cur.execute(
+        """UPDATE promotions SET percent_off = NULL
+           WHERE chain_id = %s AND (percent_off <= 0 OR percent_off > 90)""",
+        (chain_id,),
+    )
 
 
 # --------------------------------------------------------------------------- orchestration

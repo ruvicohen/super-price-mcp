@@ -91,6 +91,10 @@ CREATE TABLE IF NOT EXISTS promotions (
     PRIMARY KEY (chain_id, promotion_id)
 );
 CREATE INDEX IF NOT EXISTS promotions_items_idx ON promotions USING gin (item_codes);
+-- Usual shelf price of the promotion's first item at its stores, and how much
+-- cheaper the promotion makes one unit (filled by the ingest).
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS regular_price NUMERIC(10, 2);
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS percent_off NUMERIC(5, 1);
 
 -- Each API key has its own watchlist; the admin key (MCP_API_KEY) is 'admin'.
 CREATE TABLE IF NOT EXISTS watchlist (
