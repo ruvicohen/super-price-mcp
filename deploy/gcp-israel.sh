@@ -2,9 +2,16 @@
 # One-time setup: a daily Cloud Run job in Tel Aviv (me-west1) that ingests the
 # chains whose sites block GitHub's servers. Run it in Google Cloud Shell:
 #   git clone https://github.com/ruvicohen/super-price-mcp && cd super-price-mcp
-#   PROJECT=<project id> DATABASE_URL='<neon connection string>' bash deploy/gcp-israel.sh
+#   DATABASE_URL='<neon connection string>' bash deploy/gcp-israel.sh   (PROJECT=<id> optional)
 set -euo pipefail
-: "${PROJECT:?set PROJECT}" "${DATABASE_URL:?set DATABASE_URL}"
+: "${DATABASE_URL:?set DATABASE_URL}"
+# Default: the project Cloud Shell is set to, else the account's only project.
+PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}"
+if [ -z "$PROJECT" ]; then
+  PROJECT=$(gcloud projects list --format='value(projectId)' --limit=1)
+fi
+: "${PROJECT:?no Google Cloud project found; set PROJECT=<project id>}"
+echo "Using project: $PROJECT"
 REGION=me-west1
 JOB=price-ingest-israel
 # Chains whose sites refuse GitHub's servers (checked 2026-12-20).
