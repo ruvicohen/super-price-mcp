@@ -4,6 +4,10 @@
 #   git clone https://github.com/ruvicohen/super-price-mcp && cd super-price-mcp
 #   DATABASE_URL='<neon connection string>' bash deploy/gcp-israel.sh   (PROJECT=<id> optional)
 set -euo pipefail
+if [ -z "${DATABASE_URL:-}" ]; then
+  echo "Paste the Neon connection string and press Enter:"
+  read -r DATABASE_URL < /dev/tty
+fi
 : "${DATABASE_URL:?set DATABASE_URL}"
 # Default: the project Cloud Shell is set to, else the account's only project.
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}"
