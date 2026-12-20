@@ -7,7 +7,10 @@ set -euo pipefail
 : "${PROJECT:?set PROJECT}" "${DATABASE_URL:?set DATABASE_URL}"
 REGION=me-west1
 JOB=price-ingest-israel
-CHAINS="${CHAINS:-HAZI_HINAM NETIV_HASED SUPER_PHARM YELLOW}"
+# Chains whose sites refuse GitHub's servers (checked 2026-12-20).
+CHAINS="${CHAINS:-RAMI_LEVY OSHER_AD YOHANANOF VICTORY_NEW_SOURCE YAYNO_BITAN_AND_CARREFOUR \
+TIV_TAAM KESHET DOR_ALON POLIZER SALACH_DABACH SUPER_YUDA FRESH_MARKET_AND_SUPER_DOSH \
+MAHSANI_ASHUK_NEW_SOURCE HET_COHEN_NEW_SOURCE HAZI_HINAM NETIV_HASED SUPER_PHARM YELLOW STOP_MARKET}"
 ARGS=$(for c in $CHAINS; do printf -- "--chain,%s," "$c"; done | sed 's/,$//')
 
 gcloud config set project "$PROJECT"
@@ -30,9 +33,12 @@ gcloud secrets add-iam-policy-binding database-url \
 
 gcloud run jobs deploy "$JOB" --source . --region "$REGION" \
   --args="$ARGS" --set-secrets=DATABASE_URL=database-url:latest \
-  --memory 2Gi --cpu 1 --task-timeout 3600 --max-retries 1
+  --memory 2Gi --cpu 1 --task-timeout 7200 --max-retries 0
 
-gcloud scheduler jobs create http "$JOB-daily" --location "$REGION" \
+# Cloud Scheduler may not be offered in every region; fall back to Europe.
+SCHED_REGION=$REGION
+gcloud scheduler locations list --format='value(locationId)' | grep -qx "$REGION" || SCHED_REGION=europe-west1
+gcloud scheduler jobs create http "$JOB-daily" --location "$SCHED_REGION" \
   --schedule "30 5 * * *" --time-zone "Asia/Jerusalem" \
   --uri "https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs/$JOB:run" \
   --http-method POST --oauth-service-account-email "$SA" \
