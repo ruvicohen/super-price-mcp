@@ -26,11 +26,13 @@ GitHub Actions (daily 05:00 IL)          Render web service
 | `get_prices(item_codes, chain, city, store_ids)` | Current price in every store, cheapest first |
 | `compare_chains(item_codes, city)` | Min/max/average price per chain |
 | `get_store_prices(chain, store_id, query_text)` | Products and prices of one store |
-| `get_price_history(item_code, chain, store_ids, days)` | Price changes per store |
+| `get_price_history(item_code, chain, store_ids, days)` | Price changes per store (old and new price) |
+| `get_promotions(item_codes, query_text, chain, city, store_ids, include_club_only, include_coupons)` | Promotions running today, with the regular price for comparison |
+| `get_price_drops(days, chain, city, min_percent)` | Recent shelf price cuts |
 | `add_to_watchlist` / `remove_from_watchlist` / `get_watchlist` | Personal list (per key) with today's min/max and cheapest store |
 | `create_api_key` / `list_api_keys` / `update_api_key` | Owner only: keys for other people |
 
-Prices are shelf prices in ILS without promotions.
+Prices are shelf prices in ILS; promotions come from the chains' PromoFull files and are listed separately.
 
 ## Sharing with other people
 
@@ -91,5 +93,6 @@ TEST_DATABASE_URL=postgresql://... pytest
 
 - `chains`, `stores`
 - `products`: one row per chain and item code; `store_ids[i]` sells it at `prices[i]` agorot
-- `price_changes`: per chain, item and day, only the stores whose price changed
+- `price_changes`: per chain, item and day, only the stores whose price changed (old and new price)
+- `promotions`: one row per chain and promotion, with its item codes and stores
 - `watchlist` (per key), `api_keys` (sha256 of each key), `api_usage`, `ingest_runs`

@@ -59,5 +59,16 @@ def test_tools(loaded):
     store = app.get_store_prices("SHUFERSAL", 1, "במבה")
     assert store[0]["price"] == 5.2 and len(store) == 1
 
+    promos = app.get_promotions(item_codes=["7290004131074"])
+    assert {p["chain_name"] for p in promos} == {"שופרסל", "רמי לוי"}
+    shufersal = next(p for p in promos if p["chain_name"] == "שופרסל")
+    assert shufersal["discounted_price"] == 12.0 and shufersal["regular_min_price"] == 6.9
+    assert len(app.get_promotions(item_codes=["7290004131074"], include_club_only=False)) == 1
+    assert app.get_promotions(query_text="במבה") == []  # only a coupon, hidden by default
+    assert len(app.get_promotions(query_text="במבה", include_coupons=True)) == 1
+    assert len(app.get_promotions(query_text="חלב", city="מודיעין")) == 1
+
+    assert app.get_price_drops() == []
+
     status = app.data_status()
     assert status["totals"]["store_prices"] == 4 and status["totals"]["chains"] == 2

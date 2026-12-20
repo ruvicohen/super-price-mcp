@@ -68,6 +68,30 @@ ALTER TABLE price_changes ADD COLUMN IF NOT EXISTS old_prices INTEGER[];
 DELETE FROM price_changes WHERE old_prices IS NULL;
 CREATE INDEX IF NOT EXISTS price_changes_item_idx ON price_changes (item_code, changed_on);
 
+-- Promotions per chain. One row per promotion, with the stores that run it.
+CREATE TABLE IF NOT EXISTS promotions (
+    chain_id               TEXT NOT NULL,
+    promotion_id           TEXT NOT NULL,
+    description            TEXT,
+    starts_at              TIMESTAMP,
+    ends_at                TIMESTAMP,
+    club                   TEXT,
+    is_club_only           BOOLEAN,
+    is_coupon              BOOLEAN,
+    reward_type            TEXT,
+    min_qty                NUMERIC,
+    max_qty                NUMERIC,
+    discounted_price       NUMERIC(10, 2),
+    discounted_unit_price  NUMERIC(12, 4),
+    discount_rate          NUMERIC,
+    min_purchase_amount    NUMERIC(10, 2),
+    item_codes             TEXT[] NOT NULL,
+    store_ids              INTEGER[] NOT NULL,
+    seen_on                DATE NOT NULL,
+    PRIMARY KEY (chain_id, promotion_id)
+);
+CREATE INDEX IF NOT EXISTS promotions_items_idx ON promotions USING gin (item_codes);
+
 -- Each API key has its own watchlist; the admin key (MCP_API_KEY) is 'admin'.
 CREATE TABLE IF NOT EXISTS watchlist (
     owner       TEXT NOT NULL DEFAULT 'admin',

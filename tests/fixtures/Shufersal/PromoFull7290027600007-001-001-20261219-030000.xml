@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Root><ChainID>7290027600007</ChainID><SubChainID>001</SubChainID><StoreID>001</StoreID><Promotions>
+<Promotion><PromotionID>4700829</PromotionID><PromotionDescription>2 ב-12 חלב טרה</PromotionDescription><PromotionStartDateTime>2026-11-29T00:00:00.000</PromotionStartDateTime><PromotionEndDateTime>2099-01-02T02:59:00.000</PromotionEndDateTime><ClubID>0 - כלל הלקוחות</ClubID><AdditionalIsCoupon>0</AdditionalIsCoupon>
+<Groups><Group><GroupID>1</GroupID><MinPurchaseAmount></MinPurchaseAmount><PromotionItems>
+<PromotionItem><ItemCode>7290004131074</ItemCode><RewardType>1</RewardType><MinQty>2.00</MinQty><MaxQty></MaxQty><DiscountRate>13</DiscountRate><DiscountedPrice>12.00</DiscountedPrice><DiscountedPricePerMida>6.00</DiscountedPricePerMida></PromotionItem>
+</PromotionItems></Group></Groups></Promotion>
+<Promotion><PromotionID>1</PromotionID><PromotionDescription>מבצע שנגמר</PromotionDescription><PromotionStartDateTime>2020-01-01T00:00:00.000</PromotionStartDateTime><PromotionEndDateTime>2020-02-01T00:00:00.000</PromotionEndDateTime><ClubID>0</ClubID>
+<Groups><Group><PromotionItems><PromotionItem><ItemCode>7290000066318</ItemCode><DiscountedPrice>1.00</DiscountedPrice></PromotionItem></PromotionItems></Group></Groups></Promotion>
+<Promotion><PromotionID>2</PromotionID><PromotionDescription>קופון במבה</PromotionDescription><PromotionStartDateTime>2020-01-01T00:00:00.000</PromotionStartDateTime><PromotionEndDateTime>2099-02-01T00:00:00.000</PromotionEndDateTime><ClubID>0</ClubID><AdditionalIsCoupon>1</AdditionalIsCoupon>
+<Groups><Group><PromotionItems><PromotionItem><ItemCode>7290000066318</ItemCode><DiscountedPrice>0.00</DiscountedPrice></PromotionItem></PromotionItems></Group></Groups></Promotion>
+</Promotions></Root>

@@ -233,6 +233,8 @@ def file_kind(name: str) -> str | None:
     lower = name.lower()
     if lower.startswith("pricefull"):
         return "pricefull"
+    if lower.startswith("promofull"):
+        return "promofull"
     if lower.startswith("store"):
         return "stores"
     return None
@@ -250,3 +252,110 @@ def iter_files(folder: str | Path) -> Iterator[Path]:
     for path in sorted(Path(folder).rglob("*")):
         if path.is_file() and path.suffix.lower() in {".xml", ""}:
             yield path
+
+
+# --------------------------------------------------------------------------- promotions
+
+
+@dataclass
+class PromoRow:
+    promotion_id: str
+    description: str | None
+    starts_at: datetime | None
+    ends_at: datetime | None
+    club: str | None
+    is_club_only: bool
+    is_coupon: bool
+    reward_type: str | None
+    min_qty: Decimal | None
+    max_qty: Decimal | None
+    discounted_price: Decimal | None
+    discounted_unit_price: Decimal | None
+    discount_rate: Decimal | None
+    min_purchase_amount: Decimal | None
+    item_codes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PromoFile:
+    chain_id: str | None
+    store_id: int | None
+    promotions: list[PromoRow] = field(default_factory=list)
+
+
+def _start_end(values: dict, prefix: str) -> datetime | None:
+    full = _datetime(values.get(f"promotion{prefix}datetime"))
+    if full:
+        return full
+    day = values.get(f"promotion{prefix}date")
+    hour = values.get(f"promotion{prefix}hour")
+    if day and hour:
+        return _datetime(f"{day} {hour}") or _datetime(day)
+    return _datetime(day)
+
+
+def _first(items: list[dict], promo: dict, key: str) -> str | None:
+    for item in items:
+        if item.get(key):
+            return item[key]
+    return promo.get(key)
+
+
+def parse_promo_file(path: str | Path) -> PromoFile:
+    """Parse a PromoFull/Promo file.
+
+    Item-level fields (price, quantity, reward type) are taken from the first
+    item that has them, falling back to the promotion's own fields, which is
+    where older formats keep them.
+    """
+    chain_id = None
+    store_id = None
+    promos: list[PromoRow] = []
+    for _, el in _iterparse(Path(path)):
+        name = _local(el.tag)
+        if len(el) == 0:
+            if name == "chainid" and chain_id is None:
+                chain_id = _text(el)
+            elif name == "storeid" and store_id is None:
+                store_id = _int(_text(el))
+            continue
+        kids = _children(el)
+        if "promotionid" not in kids:
+            continue
+        items = [
+            _children(sub)
+            for sub in el.iter()
+            if sub is not el and len(sub) and any(_local(c.tag) == "itemcode" for c in sub)
+        ]
+        codes = []
+        for item in items:
+            code = item.get("itemcode")
+            if code:
+                code = code.lstrip("0") or code
+                if code not in codes:
+                    codes.append(code)
+        group_amount = next(
+            (_text(g) for g in el.iter() if _local(g.tag) == "minpurchaseamount" and _text(g)), None
+        )
+        club = kids.get("clubid") or kids.get("clubs")
+        promos.append(
+            PromoRow(
+                promotion_id=kids["promotionid"] or "",
+                description=kids.get("promotiondescription"),
+                starts_at=_start_end(kids, "start"),
+                ends_at=_start_end(kids, "end"),
+                club=club,
+                is_club_only=bool(club) and not club.strip().startswith("0"),
+                is_coupon=_bool(kids.get("additionaliscoupon")) or False,
+                reward_type=_first(items, kids, "rewardtype"),
+                min_qty=_decimal(_first(items, kids, "minqty")),
+                max_qty=_decimal(_first(items, kids, "maxqty")),
+                discounted_price=_decimal(_first(items, kids, "discountedprice")),
+                discounted_unit_price=_decimal(_first(items, kids, "discountedpricepermida")),
+                discount_rate=_decimal(_first(items, kids, "discountrate")),
+                min_purchase_amount=_decimal(kids.get("minpurchaseamount") or group_amount),
+                item_codes=codes,
+            )
+        )
+        el.clear()
+    return PromoFile(chain_id=chain_id, store_id=store_id, promotions=promos)

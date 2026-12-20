@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Root><ChainId>7290058140886</ChainId><StoreId>039</StoreId><Promotions>
+<Promotion><PromotionId>9001</PromotionId><PromotionDescription>חלב טרה מחיר מועדון</PromotionDescription><PromotionStartDate>2026-12-01</PromotionStartDate><PromotionStartHour>00:00:00</PromotionStartHour><PromotionEndDate>2099-12-31</PromotionEndDate><PromotionEndHour>23:59:00</PromotionEndHour><RewardType>1</RewardType><MinQty>1</MinQty><DiscountedPrice>5.90</DiscountedPrice><Clubs><ClubId>2</ClubId></Clubs><ClubId>2</ClubId>
+<PromotionItems><Item><ItemCode>7290004131074</ItemCode><ItemType>1</ItemType></Item></PromotionItems></Promotion>
+</Promotions></Root>

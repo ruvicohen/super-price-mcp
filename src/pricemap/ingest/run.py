@@ -32,6 +32,7 @@ import yaml
 
 from pricemap.ingest.parse import (
     PriceRow,
+    parse_promo_file,
     file_kind,
     file_timestamp,
     iter_files,
@@ -73,7 +74,7 @@ def load_config(path: Path) -> list[str]:
 
 
 def download(scraper: str, target: Path, day: date) -> Path:
-    """Download the chain's Stores and PriceFull files of ``day`` into ``target``.
+    """Download the chain's Stores, PriceFull and PromoFull files of ``day`` into ``target``.
 
     Chain sites list months of old files, so only the given day's files are taken.
     """
@@ -82,7 +83,11 @@ def download(scraper: str, target: Path, day: date) -> Path:
 
     task = ScarpingTask(
         enabled_scrapers=[scraper],
-        files_types=[FileTypesFilters.STORE_FILE.name, FileTypesFilters.PRICE_FULL_FILE.name],
+        files_types=[
+            FileTypesFilters.STORE_FILE.name,
+            FileTypesFilters.PRICE_FULL_FILE.name,
+            FileTypesFilters.PROMO_FULL_FILE.name,
+        ],
         file_name_regex=rf"-{day:%Y%m%d}",
         multiprocessing=1,
         output_configuration={"output_mode": "disk", "base_storage_path": str(target)},
@@ -102,23 +107,23 @@ def store_id_from_name(name: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def pick_latest(folder: Path):
-    """Return (latest stores file, {store_id: latest PriceFull file})."""
+def pick_latest(folder: Path, kind_wanted: str = "pricefull"):
+    """Return (latest stores file, {store_id: latest file of ``kind_wanted``})."""
     stores_files = []
-    price_files: dict[int, tuple[str, Path]] = {}
+    by_store: dict[int, tuple[str, Path]] = {}
     for path in iter_files(folder):
         kind = file_kind(path.name)
         if kind == "stores":
             stores_files.append((file_timestamp(path.name), path))
-        elif kind == "pricefull":
+        elif kind == kind_wanted:
             store_id = store_id_from_name(path.name)
             if store_id is None:
                 continue
             stamp = file_timestamp(path.name)
-            if store_id not in price_files or stamp > price_files[store_id][0]:
-                price_files[store_id] = (stamp, path)
+            if store_id not in by_store or stamp > by_store[store_id][0]:
+                by_store[store_id] = (stamp, path)
     latest_stores = max(stores_files)[1] if stores_files else None
-    return latest_stores, {sid: p for sid, (_, p) in price_files.items()}
+    return latest_stores, {sid: p for sid, (_, p) in by_store.items()}
 
 
 # --------------------------------------------------------------------------- cities
@@ -351,6 +356,46 @@ def load_products(conn, chain_id: str, products: dict[str, Packed], stores_seen:
     return len(product_rows), pairs, changes
 
 
+# --------------------------------------------------------------------------- promotions
+
+PROMO_COLUMNS = (
+    "chain_id, promotion_id, description, starts_at, ends_at, club, is_club_only, is_coupon, "
+    "reward_type, min_qty, max_qty, discounted_price, discounted_unit_price, discount_rate, "
+    "min_purchase_amount, item_codes, store_ids, seen_on"
+)
+
+
+def pack_promotions(promo_files: dict[int, Path], today: date) -> dict[str, tuple]:
+    """Merge the chain's promo files: one entry per promotion with its stores."""
+    promos: dict[str, tuple] = {}
+    stores: dict[str, set[int]] = {}
+    for name_store_id, path in sorted(promo_files.items()):
+        parsed = parse_promo_file(path)
+        store_id = parsed.store_id or name_store_id
+        for p in parsed.promotions:
+            if not p.promotion_id or not p.item_codes:
+                continue
+            if p.ends_at is not None and p.ends_at.date() < today:
+                continue
+            promos.setdefault(p.promotion_id, p)
+            stores.setdefault(p.promotion_id, set()).add(store_id)
+    return {pid: (p, sorted(stores[pid])) for pid, p in promos.items()}
+
+
+def load_promotions(conn, chain_id: str, promos: dict[str, tuple], today: date) -> int:
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM promotions WHERE chain_id = %s", (chain_id,))
+        with cur.copy(f"COPY promotions ({PROMO_COLUMNS}) FROM STDIN") as copy:
+            for pid, (p, store_ids) in promos.items():
+                copy.write_row((
+                    chain_id, pid, p.description, p.starts_at, p.ends_at, p.club, p.is_club_only,
+                    p.is_coupon, p.reward_type, p.min_qty, p.max_qty, p.discounted_price,
+                    p.discounted_unit_price, p.discount_rate, p.min_purchase_amount,
+                    p.item_codes, store_ids, today,
+                ))
+    return len(promos)
+
+
 # --------------------------------------------------------------------------- orchestration
 
 
@@ -378,12 +423,21 @@ def ingest_chain(conn, scraper: str, folder: Path, today: date) -> dict:
     chain_id = chain_id or file_chain
     if not chain_id:
         raise RuntimeError("no chain id in the chain's files")
+    _, promo_files = pick_latest(folder, "promofull")
+    promos = pack_promotions(promo_files, today) if promo_files else {}
+    summary["promotions"] = len(promos)
     if conn is None:
         summary["products"] = len(products)
         summary["prices"] = sum(len(p.stores) for p in products.values())
     else:
         ensure_chain(conn, chain_id, scraper)
         n, pairs, changes = load_products(conn, chain_id, products, stores_seen, today)
+        if promo_files:
+            load_promotions(conn, chain_id, promos, today)
+        else:  # keep yesterday's promotions, minus the ones that ended
+            conn.execute(
+                "DELETE FROM promotions WHERE chain_id = %s AND ends_at < %s", (chain_id, today)
+            )
         conn.commit()
         summary.update(products=n, prices=pairs, changes=changes)
     summary["seconds"] = round(time.monotonic() - started)

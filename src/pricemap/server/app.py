@@ -32,7 +32,8 @@ Supermarket prices in Israel, from the files that chains must publish under the
 price transparency law, refreshed once a day. Prices are shelf prices in ILS
 without promotions. item_code is usually the product barcode. Use
 search_products to find item codes, then get_prices (every store),
-compare_chains (per chain) or get_price_history. Every store of every chain is
+compare_chains (per chain) or get_price_history. get_promotions lists today's
+promotions; get_price_drops lists recent shelf price cuts. Every store of every chain is
 covered. Store ids are per chain. Product and store names are in Hebrew, so
 search in Hebrew."""
 
@@ -257,6 +258,113 @@ def get_price_history(
             ORDER BY c.name, x.store_id, h.changed_on LIMIT 5000""",
         {"code": _codes([item_code])[0], "chain": chain, "store_ids": store_ids,
          "days": max(1, int(days))},
+    )
+
+
+NOW_IL = "(now() AT TIME ZONE 'Asia/Jerusalem')"
+
+
+@mcp.tool()
+def get_promotions(
+    item_codes: list[str] | None = None,
+    query_text: str | None = None,
+    chain: str | None = None,
+    city: str | None = None,
+    store_ids: list[int] | None = None,
+    include_club_only: bool = True,
+    include_coupons: bool = False,
+    limit: int = 50,
+) -> list[dict]:
+    """Promotions running today. Filter by item codes, by words in the
+    promotion text or product names (Hebrew), by chain, city or store ids.
+
+    discounted_price is the price for min_qty units (e.g. 2 for 12.00),
+    discounted_unit_price is per unit. is_club_only means a club card is
+    needed. With item_codes, regular_min_price/regular_max_price show the
+    chain's usual shelf price of the first matching item, for comparison."""
+    codes = _codes(item_codes or [])
+    words = [w for w in (query_text or "").split() if w]
+    return query(
+        f"""WITH named AS (
+                SELECT array_agg(DISTINCT item_code) AS codes FROM (
+                    SELECT item_code FROM products
+                    WHERE cardinality(%(words)s::text[]) > 0
+                      AND (SELECT bool_and(item_name ILIKE '%%' || w || '%%')
+                           FROM unnest(%(words)s::text[]) AS w)
+                    LIMIT 500) x
+            )
+            SELECT pr.chain_id, c.name AS chain_name, pr.promotion_id, pr.description,
+                   pr.starts_at, pr.ends_at, pr.is_club_only, pr.club, pr.is_coupon,
+                   pr.min_qty, pr.max_qty, pr.discounted_price, pr.discounted_unit_price,
+                   pr.discount_rate, pr.min_purchase_amount,
+                   cardinality(pr.item_codes) AS items_count, pr.item_codes[1:30] AS item_codes,
+                   cardinality(pr.store_ids) AS stores_count,
+                   (SELECT count(*) FROM unnest(pr.store_ids) sid
+                    JOIN stores s ON s.chain_id = pr.chain_id AND s.store_id = sid
+                    WHERE {CITY_FILTER}) AS stores_in_city,
+                   reg.min_price AS regular_min_price, reg.max_price AS regular_max_price,
+                   reg.item_name
+            FROM promotions pr
+            JOIN chains c USING (chain_id)
+            LEFT JOIN LATERAL (
+                SELECT p.min_price, p.max_price, p.item_name FROM products p
+                WHERE p.chain_id = pr.chain_id AND p.item_code = ANY(pr.item_codes)
+                  AND p.item_code = ANY(%(codes)s)
+                LIMIT 1) reg ON true
+            WHERE {CHAIN_FILTER}
+              AND (pr.starts_at IS NULL OR pr.starts_at <= {NOW_IL})
+              AND (pr.ends_at IS NULL OR pr.ends_at >= {NOW_IL})
+              AND (%(club)s OR NOT coalesce(pr.is_club_only, false))
+              AND (%(coupons)s OR NOT coalesce(pr.is_coupon, false))
+              AND (cardinality(%(codes)s::text[]) = 0 OR pr.item_codes && %(codes)s::text[])
+              AND (cardinality(%(words)s::text[]) = 0
+                   OR (SELECT bool_and(pr.description ILIKE '%%' || w || '%%')
+                       FROM unnest(%(words)s::text[]) AS w)
+                   OR pr.item_codes && coalesce((SELECT codes FROM named), '{{}}'))
+              AND (%(store_ids)s::int[] IS NULL OR pr.store_ids && %(store_ids)s::int[])
+              AND (%(city)s::text IS NULL OR EXISTS (
+                    SELECT 1 FROM unnest(pr.store_ids) sid
+                    JOIN stores s ON s.chain_id = pr.chain_id AND s.store_id = sid
+                    WHERE {CITY_FILTER}))
+            ORDER BY cardinality(pr.store_ids) DESC, pr.ends_at
+            LIMIT %(limit)s""",
+        {"codes": codes, "words": words, "chain": chain, "city": city, "store_ids": store_ids,
+         "club": include_club_only, "coupons": include_coupons, "limit": _limit(limit)},
+    )
+
+
+@mcp.tool()
+def get_price_drops(
+    days: int = 7,
+    chain: str | None = None,
+    city: str | None = None,
+    min_percent: float = 10,
+    limit: int = 100,
+) -> list[dict]:
+    """Shelf prices that went down in the last `days` days by at least
+    `min_percent` percent, biggest drop first. One row per chain, item, day
+    and price change, with the number of stores where it happened."""
+    return query(
+        f"""SELECT h.changed_on, c.chain_id, c.name AS chain_name, h.item_code,
+                   p.item_name, p.manufacturer,
+                   x.old_agorot / 100.0 AS old_price, x.agorot / 100.0 AS price,
+                   round(100.0 * (x.old_agorot - x.agorot) / x.old_agorot, 1) AS drop_percent,
+                   count(*) AS stores
+            FROM price_changes h
+            JOIN chains c USING (chain_id)
+            LEFT JOIN products p ON p.chain_id = h.chain_id AND p.item_code = h.item_code
+            CROSS JOIN LATERAL unnest(h.store_ids, h.prices, h.old_prices)
+                AS x(store_id, agorot, old_agorot)
+            LEFT JOIN stores s ON s.chain_id = h.chain_id AND s.store_id = x.store_id
+            WHERE h.changed_on >= current_date - %(days)s::int
+              AND x.old_agorot > 0 AND x.agorot < x.old_agorot
+              AND 100.0 * (x.old_agorot - x.agorot) / x.old_agorot >= %(min_percent)s
+              AND {CHAIN_FILTER} AND {CITY_FILTER}
+            GROUP BY h.changed_on, c.chain_id, c.name, h.item_code, p.item_name, p.manufacturer,
+                     x.old_agorot, x.agorot
+            ORDER BY drop_percent DESC, stores DESC LIMIT %(limit)s""",
+        {"days": max(1, int(days)), "chain": chain, "city": city,
+         "min_percent": float(min_percent), "limit": _limit(limit)},
     )
 
 

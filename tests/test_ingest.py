@@ -142,3 +142,20 @@ def test_shard_covers_every_chain_once():
     assert parts[0] == ["SHUFERSAL"]
     assert sorted(sum(parts, [])) == sorted(chains)
     assert shard(chains, 0, 1) == chains
+
+
+def test_parse_promotions_both_formats():
+    from pricemap.ingest.parse import parse_promo_file
+
+    p = parse_promo_file(FIX / "Shufersal/PromoFull7290027600007-001-001-20261219-030000.xml")
+    assert p.store_id == 1 and len(p.promotions) == 3
+    milk = p.promotions[0]
+    assert milk.item_codes == ["7290004131074"] and milk.discounted_price == Decimal("12.00")
+    assert milk.min_qty == Decimal("2.00") and milk.discounted_unit_price == Decimal("6.00")
+    assert milk.is_club_only is False and milk.is_coupon is False
+    assert p.promotions[2].is_coupon is True
+
+    r = parse_promo_file(FIX / "RamiLevy/PromoFull7290058140886-039-202612190300.xml")
+    promo = r.promotions[0]
+    assert promo.promotion_id == "9001" and promo.discounted_price == Decimal("5.90")
+    assert promo.is_club_only is True and promo.ends_at.year == 2099
