@@ -24,43 +24,45 @@ CREATE TABLE IF NOT EXISTS stores (
     address     TEXT,
     city        TEXT,
     zip_code    TEXT,
-    tracked     BOOLEAN NOT NULL DEFAULT false,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (chain_id, store_id)
 );
 CREATE INDEX IF NOT EXISTS stores_city_idx ON stores (city);
 
--- Latest known price of each item in each tracked store.
-CREATE TABLE IF NOT EXISTS prices (
-    chain_id          TEXT NOT NULL,
-    store_id          INTEGER NOT NULL,
-    item_code         TEXT NOT NULL,
-    item_name         TEXT,
-    manufacturer      TEXT,
-    quantity          NUMERIC,
-    unit_qty          TEXT,
-    unit_of_measure   TEXT,
-    is_weighted       BOOLEAN,
-    price             NUMERIC(10, 2) NOT NULL,
-    unit_price        NUMERIC(12, 4),
-    price_updated_at  TIMESTAMP,
-    seen_on           DATE NOT NULL,
-    PRIMARY KEY (chain_id, store_id, item_code)
+-- One row per product per chain. store_ids[i] sells the product at prices[i]
+-- (agorot). Packing a chain's stores into arrays keeps every store's price while
+-- the database stays small, because Postgres compresses the repeated values.
+CREATE TABLE IF NOT EXISTS products (
+    chain_id         TEXT NOT NULL,
+    item_code        TEXT NOT NULL,
+    item_name        TEXT,
+    manufacturer     TEXT,
+    quantity         NUMERIC,
+    unit_qty         TEXT,
+    unit_of_measure  TEXT,
+    is_weighted      BOOLEAN,
+    store_ids        INTEGER[] NOT NULL,
+    prices           INTEGER[] NOT NULL,
+    min_price        NUMERIC(10, 2) NOT NULL,
+    max_price        NUMERIC(10, 2) NOT NULL,
+    stores_count     INTEGER NOT NULL,
+    seen_on          DATE NOT NULL,
+    PRIMARY KEY (chain_id, item_code)
 );
-CREATE INDEX IF NOT EXISTS prices_item_idx ON prices (item_code);
-CREATE INDEX IF NOT EXISTS prices_name_trgm_idx ON prices USING gin (item_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS products_item_idx ON products (item_code);
+CREATE INDEX IF NOT EXISTS products_name_trgm_idx ON products USING gin (item_name gin_trgm_ops);
 
--- One row per price change (not per day), so history stays small.
-CREATE TABLE IF NOT EXISTS price_history (
+-- Price changes: for each product and day, only the stores whose price changed
+-- (or that started selling it). The first day of a product holds every store.
+CREATE TABLE IF NOT EXISTS price_changes (
     chain_id    TEXT NOT NULL,
-    store_id    INTEGER NOT NULL,
     item_code   TEXT NOT NULL,
-    valid_from  DATE NOT NULL,
-    price       NUMERIC(10, 2) NOT NULL,
-    unit_price  NUMERIC(12, 4),
-    PRIMARY KEY (chain_id, store_id, item_code, valid_from)
+    changed_on  DATE NOT NULL,
+    store_ids   INTEGER[] NOT NULL,
+    prices      INTEGER[] NOT NULL,
+    PRIMARY KEY (chain_id, item_code, changed_on)
 );
-CREATE INDEX IF NOT EXISTS price_history_item_idx ON price_history (item_code, valid_from);
+CREATE INDEX IF NOT EXISTS price_changes_item_idx ON price_changes (item_code, changed_on);
 
 CREATE TABLE IF NOT EXISTS watchlist (
     item_code   TEXT PRIMARY KEY,

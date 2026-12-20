@@ -23,8 +23,8 @@ def loaded():
         conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         conn.execute(SCHEMA)
         conn.commit()
-        ingest_chain(conn, "SHUFERSAL", [1], FIX / "Shufersal", date.today())
-        ingest_chain(conn, "RAMI_LEVY", [39], FIX / "RamiLevy", date.today())
+        ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date.today())
+        ingest_chain(conn, "RAMI_LEVY", FIX / "RamiLevy", date.today())
     from pricemap.server import app
 
     return app
@@ -34,11 +34,11 @@ def test_tools(loaded):
     app = loaded
     assert {c["scraper"] for c in app.list_chains()} == {"SHUFERSAL", "RAMI_LEVY"}
     assert len(app.find_stores(city="ירושלים")) == 2
-    assert len(app.find_stores(chain="SHUFERSAL", tracked_only=True)) == 1
+    assert len(app.find_stores(chain="SHUFERSAL")) == 2
 
     found = app.search_products("חלב טרה")
     assert found[0]["item_code"] == "7290004131074"
-    assert found[0]["min_price"] == 6.5 and found[0]["stores"] == 2
+    assert found[0]["min_price"] == 6.5 and found[0]["stores"] == 2 and found[0]["chains"] == 2
     assert app.search_products("7290004131074")[0]["max_price"] == 6.9
 
     prices = app.get_prices(["7290004131074"])
@@ -53,5 +53,11 @@ def test_tools(loaded):
     app.remove_from_watchlist("7290004131074")
     assert app.get_watchlist() == []
 
+    cmp = app.compare_chains(["7290004131074"])
+    assert [(r["chain_name"], r["min_price"]) for r in cmp] == [("רמי לוי", 6.5), ("שופרסל", 6.9)]
+
+    store = app.get_store_prices("SHUFERSAL", 1, "במבה")
+    assert store[0]["price"] == 5.2 and len(store) == 1
+
     status = app.data_status()
-    assert status["totals"]["tracked_stores"] == 2
+    assert status["totals"]["store_prices"] == 4 and status["totals"]["chains"] == 2

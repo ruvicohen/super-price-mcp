@@ -1,23 +1,13 @@
-# Which chains and stores the daily ingest collects.
+# Which chains the daily ingest collects. Every store of each chain is
+# collected, with the price of every product in every store.
 #
-# scraper: the chain's name in il-supermarket-scraper (ScraperFactory), e.g.
-#   SHUFERSAL, RAMI_LEVY, YOHANANOF, OSHER_AD, VICTORY_NEW_SOURCE, TIV_TAAM,
-#   HAZI_HINAM, YAYNO_BITAN_AND_CARREFOUR, MAHSANI_ASHUK_NEW_SOURCE, KING_STORE,
-#   SUPER_PHARM, GOOD_PHARM, STOP_MARKET, YELLOW, WOLT ...
-#   Run `python -m pricemap.ingest.run --list-chains` for the full list.
-#
-# stores: store ids (numbers) whose full price lists are kept.
-#   []    -> only the chain's store list is saved (cheap). Use the MCP tool
-#            find_stores to look up ids by city, then add them here.
-#   all   -> every store in the chain. Large: Shufersal alone is millions of rows.
-chains:
-  - scraper: SHUFERSAL
-    stores: []
-  - scraper: RAMI_LEVY
-    stores: []
-  - scraper: YOHANANOF
-    stores: []
-  - scraper: OSHER_AD
-    stores: []
-  - scraper: VICTORY_NEW_SOURCE
-    stores: []
+# chains: all   -> every active chain known to il-supermarket-scraper
+#                  (run `python -m pricemap.ingest.run --list-chains`)
+# or a list, e.g.
+# chains:
+#   - SHUFERSAL
+#   - RAMI_LEVY
+chains: all
+
+# Chains to skip, e.g. when a chain's site is down for a long time.
+exclude: []

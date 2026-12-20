@@ -1,29 +1,37 @@
 """Daily ingest: download price-transparency files and load them into Postgres.
 
+Every store's full price list (PriceFull) of every chain is parsed, then each
+product is saved once per chain with the price in every store packed into
+arrays (see the products table in pricemap.db).
+
 Usage:
-    python -m pricemap.ingest.run                  # all chains in config/tracked.yaml
+    python -m pricemap.ingest.run                      # chains in config/tracked.yaml
     python -m pricemap.ingest.run --chain SHUFERSAL
-    python -m pricemap.ingest.run --from-dir dumps/Shufersal --chain SHUFERSAL --dry-run
+    python -m pricemap.ingest.run --chain SHUFERSAL --from-dir dumps/Shufersal --dry-run
     python -m pricemap.ingest.run --list-chains
 """
 
 from __future__ import annotations
 
 import argparse
-import io
+import array
+import csv
 import logging
 import re
 import sys
 import tempfile
+import time
 import traceback
-from datetime import date, datetime
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import yaml
 
 from pricemap.ingest.parse import (
-    PriceFile,
+    PriceRow,
     file_kind,
     file_timestamp,
     iter_files,
@@ -34,52 +42,44 @@ from pricemap.ingest.parse import (
 log = logging.getLogger("pricemap.ingest")
 TZ = ZoneInfo("Asia/Jerusalem")
 DEFAULT_CONFIG = Path("config") / "tracked.yaml"  # relative to the repo root
+# A store missing from today's files keeps its last prices this long.
+CARRY_OVER_DAYS = 7
 
 
 # --------------------------------------------------------------------------- config
 
 
-def load_config(path: Path) -> list[dict]:
+def active_scrapers() -> list[str]:
+    from il_supermarket_scarper import ScraperFactory
+
+    return [getattr(s, "name", str(s)) for s in ScraperFactory.all_active()]
+
+
+def load_config(path: Path) -> list[str]:
+    """Return the scraper names to run."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    chains = []
-    for entry in data.get("chains") or []:
-        stores = entry.get("stores") or []
-        if isinstance(stores, str):
-            if stores.strip().lower() != "all":
-                raise ValueError(f"stores must be a list or 'all', got {stores!r}")
-            stores = "all"
-        else:
-            stores = sorted({int(s) for s in stores})
-        chains.append({"scraper": entry["scraper"].strip().upper(), "stores": stores})
-    return chains
-
-
-def file_regex(stores) -> str | None:
-    if stores == "all":
-        return None
-    if not stores:
-        return r"(?i)^stores?"
-    ids = "|".join(str(s) for s in stores)
-    # The store id is the number right before the timestamp, e.g.
-    # PriceFull<chain>-<store>-202612190300 or PriceFull<chain>-<sub>-<store>-20261219-0300
-    return rf"(?i)(^stores?|^pricefull\d*-(?:\d+-)?0*(?:{ids})-20\d{{6}})"
+    chains = data.get("chains", "all")
+    exclude = {c.strip().upper() for c in data.get("exclude") or []}
+    if isinstance(chains, str):
+        if chains.strip().lower() != "all":
+            raise ValueError(f"chains must be a list or 'all', got {chains!r}")
+        names = active_scrapers()
+    else:
+        names = [(c["scraper"] if isinstance(c, dict) else c).strip().upper() for c in chains]
+    return [n for n in names if n not in exclude]
 
 
 # --------------------------------------------------------------------------- download
 
 
-def download(scraper: str, stores, target: Path) -> Path:
-    """Download the chain's Stores file and PriceFull files into ``target``."""
+def download(scraper: str, target: Path) -> Path:
+    """Download the chain's Stores and PriceFull files into ``target``."""
     from il_supermarket_scarper import FileTypesFilters, ScarpingTask
     from il_supermarket_scarper.utils import DumpFolderNames
 
-    types = [FileTypesFilters.STORE_FILE.name]
-    if stores:
-        types.append(FileTypesFilters.PRICE_FULL_FILE.name)
     task = ScarpingTask(
         enabled_scrapers=[scraper],
-        files_types=types,
-        file_name_regex=file_regex(stores),
+        files_types=[FileTypesFilters.STORE_FILE.name, FileTypesFilters.PRICE_FULL_FILE.name],
         multiprocessing=1,
         output_configuration={"output_mode": "disk", "base_storage_path": str(target)},
         status_configuration={"database_type": "json", "base_path": str(target / "status")},
@@ -90,6 +90,12 @@ def download(scraper: str, stores, target: Path) -> Path:
 
 
 # --------------------------------------------------------------------------- selection
+
+
+def store_id_from_name(name: str) -> int | None:
+    # PriceFull<chain>-<store>-<timestamp> or PriceFull<chain>-<sub>-<store>-<date>-<time>
+    match = re.search(r"-(\d+)-20\d{6}", name)
+    return int(match.group(1)) if match else None
 
 
 def pick_latest(folder: Path):
@@ -111,13 +117,7 @@ def pick_latest(folder: Path):
     return latest_stores, {sid: p for sid, (_, p) in price_files.items()}
 
 
-def store_id_from_name(name: str) -> int | None:
-    # PriceFull<chain>-<store>-<timestamp> or PriceFull<chain>-<sub>-<store>-<date>-<time>
-    match = re.search(r"-(\d+)-20\d{6}", name)
-    return int(match.group(1)) if match else None
-
-
-# --------------------------------------------------------------------------- load
+# --------------------------------------------------------------------------- cities
 
 _CITIES: dict[int, str] | None = None
 
@@ -128,20 +128,78 @@ def city_name(value: str | None) -> str | None:
     if value is None or not value.strip().isdigit():
         return value
     if _CITIES is None:
-        import csv
-
         path = Path(__file__).with_name("cities.csv")
         with path.open(encoding="utf-8") as f:
             _CITIES = {int(r["code"]): r["name"] for r in csv.DictReader(f)}
     return _CITIES.get(int(value), value)
 
 
+# --------------------------------------------------------------------------- packing
 
-def _copy_text(value) -> str:
-    if value is None:
-        return r"\N"
-    text = str(value)
-    return text.replace("\\", "\\\\").replace("\t", " ").replace("\n", " ").replace("\r", " ")
+
+@dataclass
+class Packed:
+    """One product of one chain: its details and its price in each store."""
+
+    info: PriceRow
+    stores: array.array = field(default_factory=lambda: array.array("i"))
+    prices: array.array = field(default_factory=lambda: array.array("i"))
+
+
+def agorot(price: Decimal) -> int:
+    return int((price * 100).to_integral_value())
+
+
+def pack_chain(price_files: dict[int, Path]) -> tuple[str | None, dict[str, Packed], set[int]]:
+    """Parse every store file of a chain into packed products."""
+    chain_id = None
+    products: dict[str, Packed] = {}
+    stores_seen: set[int] = set()
+    for name_store_id, path in sorted(price_files.items()):
+        parsed = parse_price_file(path)
+        store_id = parsed.store_id or name_store_id
+        if store_id in stores_seen:
+            continue
+        chain_id = chain_id or parsed.chain_id
+        stores_seen.add(store_id)
+        seen_here: set[str] = set()
+        for row in parsed.items:
+            if row.item_code in seen_here:  # a file can list an item twice
+                continue
+            seen_here.add(row.item_code)
+            entry = products.get(row.item_code)
+            if entry is None:
+                entry = products[row.item_code] = Packed(info=row)
+            elif row.item_name and not entry.info.item_name:
+                entry.info = row
+            entry.stores.append(store_id)
+            entry.prices.append(agorot(row.price))
+    return chain_id, products, stores_seen
+
+
+def merge(
+    today: dict[int, int], previous: dict[int, int] | None, carry_stores: set[int]
+) -> tuple[dict[int, int], dict[int, int]]:
+    """Merge today's {store: price} with the previous one.
+
+    Stores that had no file today keep their previous price when they are in
+    ``carry_stores``. Returns (merged, changed) where changed holds the stores
+    whose price is new or different.
+    """
+    merged = dict(today)
+    if previous:
+        for store, price in previous.items():
+            if store not in merged and store in carry_stores:
+                merged[store] = price
+    changed = {s: p for s, p in today.items() if not previous or previous.get(s) != p}
+    return merged, changed
+
+
+def _price(agorot_value: int) -> Decimal:
+    return Decimal(agorot_value) / 100
+
+
+# --------------------------------------------------------------------------- load
 
 
 def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, stores) -> int:
@@ -169,118 +227,157 @@ def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, store
     return len(stores)
 
 
-def load_prices(conn, chain_id: str, store_id: int, parsed: PriceFile, today: date) -> tuple[int, int]:
-    """Upsert one store's full price list. Returns (rows, price changes)."""
-    # Last row wins when a file lists the same item twice.
-    rows = {row.item_code: row for row in parsed.items}
-    buf = io.StringIO()
-    for r in rows.values():
-        buf.write(
-            "\t".join(
-                _copy_text(v)
-                for v in (
-                    r.item_code, r.item_name, r.manufacturer, r.quantity, r.unit_qty,
-                    r.unit_of_measure, r.is_weighted, r.price, r.unit_price, r.price_updated_at,
-                )
-            )
-            + "\n"
-        )
+def ensure_chain(conn, chain_id: str, scraper: str) -> None:
     with conn.cursor() as cur:
         cur.execute(
-            """CREATE TEMP TABLE IF NOT EXISTS incoming (
-                   item_code TEXT, item_name TEXT, manufacturer TEXT, quantity NUMERIC,
-                   unit_qty TEXT, unit_of_measure TEXT, is_weighted BOOLEAN,
-                   price NUMERIC(10,2), unit_price NUMERIC(12,4), price_updated_at TIMESTAMP
-               ) ON COMMIT DELETE ROWS"""
+            """INSERT INTO chains (chain_id, scraper) VALUES (%s, %s)
+               ON CONFLICT (chain_id) DO UPDATE SET scraper = EXCLUDED.scraper""",
+            (chain_id, scraper),
         )
-        with cur.copy("COPY incoming FROM STDIN") as copy:
-            copy.write(buf.getvalue())
+
+
+PRODUCT_COLUMNS = (
+    "chain_id, item_code, item_name, manufacturer, quantity, unit_qty, unit_of_measure, "
+    "is_weighted, store_ids, prices, min_price, max_price, stores_count, seen_on"
+)
+
+
+def load_products(conn, chain_id: str, products: dict[str, Packed], stores_seen: set[int], today: date):
+    """Write the packed products of one chain.
+
+    Returns (products, store prices, store prices that changed today).
+    """
+    with conn.cursor() as cur:
         cur.execute(
-            """INSERT INTO price_history (chain_id, store_id, item_code, valid_from, price, unit_price)
-               SELECT %(chain)s, %(store)s, i.item_code, %(today)s, i.price, i.unit_price
-               FROM incoming i
-               LEFT JOIN prices p
-                 ON p.chain_id = %(chain)s AND p.store_id = %(store)s AND p.item_code = i.item_code
-               WHERE p.price IS DISTINCT FROM i.price
-               ON CONFLICT (chain_id, store_id, item_code, valid_from)
-               DO UPDATE SET price = EXCLUDED.price, unit_price = EXCLUDED.unit_price""",
-            {"chain": chain_id, "store": store_id, "today": today},
+            "SELECT store_id FROM stores WHERE chain_id = %s AND updated_at >= %s",
+            (chain_id, today - timedelta(days=CARRY_OVER_DAYS)),
         )
-        changes = cur.rowcount
+        carry_stores = {r[0] for r in cur.fetchall()} - stores_seen
+        cur.execute("SELECT item_code, store_ids, prices FROM products WHERE chain_id = %s", (chain_id,))
+        previous = {code: dict(zip(sids, prs)) for code, sids, prs in cur.fetchall()}
+
+        pairs = changes = 0
+        product_rows = []
+        change_rows = []
+        for code, entry in products.items():
+            merged, changed = merge(
+                dict(zip(entry.stores, entry.prices)), previous.pop(code, None), carry_stores
+            )
+            store_ids = sorted(merged)
+            prices = [merged[s] for s in store_ids]
+            info = entry.info
+            product_rows.append(
+                (
+                    chain_id, code, info.item_name, info.manufacturer, info.quantity, info.unit_qty,
+                    info.unit_of_measure, info.is_weighted, store_ids, prices,
+                    _price(min(prices)), _price(max(prices)), len(store_ids), today,
+                )
+            )
+            pairs += len(store_ids)
+            if changed:
+                ch = sorted(changed)
+                change_rows.append((chain_id, code, today, ch, [changed[s] for s in ch]))
+                changes += len(ch)
+
+        # Products no store listed today stay only in stores that had no file today.
+        stale_codes = []
+        for code, prev in previous.items():
+            kept = {s: p for s, p in prev.items() if s in carry_stores}
+            if not kept:
+                stale_codes.append(code)
+                continue
+            store_ids = sorted(kept)
+            prices = [kept[s] for s in store_ids]
+            cur.execute(
+                """UPDATE products SET store_ids = %s, prices = %s, min_price = %s, max_price = %s,
+                          stores_count = %s WHERE chain_id = %s AND item_code = %s""",
+                (store_ids, prices, _price(min(prices)), _price(max(prices)), len(store_ids),
+                 chain_id, code),
+            )
+            pairs += len(store_ids)
+
         cur.execute(
-            """INSERT INTO prices (chain_id, store_id, item_code, item_name, manufacturer, quantity,
-                                   unit_qty, unit_of_measure, is_weighted, price, unit_price,
-                                   price_updated_at, seen_on)
-               SELECT %(chain)s, %(store)s, item_code, item_name, manufacturer, quantity, unit_qty,
-                      unit_of_measure, is_weighted, price, unit_price, price_updated_at, %(today)s
-               FROM incoming
-               ON CONFLICT (chain_id, store_id, item_code) DO UPDATE
-               SET item_name = EXCLUDED.item_name, manufacturer = EXCLUDED.manufacturer,
-                   quantity = EXCLUDED.quantity, unit_qty = EXCLUDED.unit_qty,
-                   unit_of_measure = EXCLUDED.unit_of_measure, is_weighted = EXCLUDED.is_weighted,
-                   price = EXCLUDED.price, unit_price = EXCLUDED.unit_price,
-                   price_updated_at = EXCLUDED.price_updated_at, seen_on = EXCLUDED.seen_on""",
-            {"chain": chain_id, "store": store_id, "today": today},
+            f"""CREATE TEMP TABLE IF NOT EXISTS incoming
+                AS SELECT {PRODUCT_COLUMNS} FROM products WITH NO DATA"""
         )
-        # Items missing from today's full file are no longer sold in this store.
+        cur.execute("TRUNCATE incoming")
+        with cur.copy(f"COPY incoming ({PRODUCT_COLUMNS}) FROM STDIN") as copy:
+            for row in product_rows:
+                copy.write_row(row)
         cur.execute(
-            "DELETE FROM prices WHERE chain_id = %s AND store_id = %s AND seen_on < %s",
-            (chain_id, store_id, today),
+            f"""INSERT INTO products ({PRODUCT_COLUMNS}) SELECT {PRODUCT_COLUMNS} FROM incoming
+                ON CONFLICT (chain_id, item_code) DO UPDATE
+                SET item_name = EXCLUDED.item_name, manufacturer = EXCLUDED.manufacturer,
+                    quantity = EXCLUDED.quantity, unit_qty = EXCLUDED.unit_qty,
+                    unit_of_measure = EXCLUDED.unit_of_measure, is_weighted = EXCLUDED.is_weighted,
+                    store_ids = EXCLUDED.store_ids, prices = EXCLUDED.prices,
+                    min_price = EXCLUDED.min_price, max_price = EXCLUDED.max_price,
+                    stores_count = EXCLUDED.stores_count, seen_on = EXCLUDED.seen_on"""
         )
+        if stale_codes:
+            cur.execute(
+                "DELETE FROM products WHERE chain_id = %s AND item_code = ANY(%s)",
+                (chain_id, stale_codes),
+            )
+        # A second run on the same day adds to that day's change rows.
         cur.execute(
-            """INSERT INTO stores (chain_id, store_id, tracked) VALUES (%s, %s, true)
-               ON CONFLICT (chain_id, store_id) DO UPDATE SET tracked = true""",
-            (chain_id, store_id),
+            """DELETE FROM price_changes WHERE chain_id = %s AND changed_on = %s
+               RETURNING item_code, store_ids, prices""",
+            (chain_id, today),
         )
-    return len(rows), changes
+        day_changes = {code: dict(zip(sids, prs)) for code, sids, prs in cur.fetchall()}
+        for _, code, _, sids, prs in change_rows:
+            day_changes.setdefault(code, {}).update(zip(sids, prs))
+        with cur.copy(
+            "COPY price_changes (chain_id, item_code, changed_on, store_ids, prices) FROM STDIN"
+        ) as copy:
+            for code, by_store in day_changes.items():
+                sids = sorted(by_store)
+                copy.write_row((chain_id, code, today, sids, [by_store[x] for x in sids]))
+        cur.execute("DROP TABLE incoming")
+    return len(product_rows), pairs, changes
 
 
 # --------------------------------------------------------------------------- orchestration
 
 
-def ingest_chain(conn, scraper: str, stores, folder: Path, today: date) -> dict:
+def ingest_chain(conn, scraper: str, folder: Path, today: date) -> dict:
+    started = time.monotonic()
     stores_file, price_files = pick_latest(folder)
-    summary = {"chain": scraper, "stores": 0, "prices": 0, "changes": 0, "store_files": 0}
+    summary = {"chain": scraper, "stores": 0, "store_files": len(price_files),
+               "products": 0, "prices": 0, "changes": 0}
 
     chain_id = None
     if stores_file is not None:
         chain_id, chain_name, store_rows = parse_stores_file(stores_file)
+        summary["stores"] = len(store_rows)
         if chain_id and conn is not None:
-            summary["stores"] = load_stores(conn, scraper, chain_id, chain_name, store_rows)
-            conn.commit()
-        elif chain_id:
-            summary["stores"] = len(store_rows)
+            load_stores(conn, scraper, chain_id, chain_name, store_rows)
     else:
         log.warning("%s: no stores file found", scraper)
 
-    wanted = None if stores == "all" else set(stores)
-    for store_id, path in sorted(price_files.items()):
-        if wanted is not None and store_id not in wanted:
-            continue
-        parsed = parse_price_file(path)
-        file_chain = parsed.chain_id or chain_id
-        file_store = parsed.store_id or store_id
-        if not file_chain:
-            log.warning("%s: no chain id in %s, skipped", scraper, path.name)
-            continue
-        if conn is None:
-            n, c = len(parsed.items), 0
-        else:
-            n, c = load_prices(conn, file_chain, file_store, parsed, today)
+    if not price_files:
+        if conn is not None:
             conn.commit()
-        summary["prices"] += n
-        summary["changes"] += c
-        summary["store_files"] += 1
-        log.info("%s store %s: %d items, %d price changes", scraper, file_store, n, c)
+        return summary
 
-    if wanted:
-        missing = wanted - set(price_files)
-        if missing:
-            log.warning("%s: no PriceFull file for stores %s", scraper, sorted(missing))
+    file_chain, products, stores_seen = pack_chain(price_files)
+    chain_id = chain_id or file_chain
+    if not chain_id:
+        raise RuntimeError("no chain id in the chain's files")
+    if conn is None:
+        summary["products"] = len(products)
+        summary["prices"] = sum(len(p.stores) for p in products.values())
+    else:
+        ensure_chain(conn, chain_id, scraper)
+        n, pairs, changes = load_products(conn, chain_id, products, stores_seen, today)
+        conn.commit()
+        summary.update(products=n, prices=pairs, changes=changes)
+    summary["seconds"] = round(time.monotonic() - started)
     return summary
 
 
-def run(chains: list[dict], dry_run: bool, from_dir: Path | None) -> int:
+def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
     today = datetime.now(TZ).date()
     conn = None
     if not dry_run:
@@ -290,8 +387,7 @@ def run(chains: list[dict], dry_run: bool, from_dir: Path | None) -> int:
         init_schema(conn)
 
     failures = 0
-    for entry in chains:
-        scraper, stores = entry["scraper"], entry["stores"]
+    for scraper in chains:
         run_id = None
         if conn is not None:
             with conn.cursor() as cur:
@@ -300,12 +396,12 @@ def run(chains: list[dict], dry_run: bool, from_dir: Path | None) -> int:
             conn.commit()
         try:
             if from_dir is not None:
-                summary = ingest_chain(conn, scraper, stores, from_dir, today)
+                summary = ingest_chain(conn, scraper, from_dir, today)
             else:
                 with tempfile.TemporaryDirectory(prefix=f"dl-{scraper}-") as tmp:
-                    folder = download(scraper, stores, Path(tmp))
-                    summary = ingest_chain(conn, scraper, stores, folder, today)
-            status = "ok" if summary["stores"] or summary["store_files"] else "empty"
+                    folder = download(scraper, Path(tmp))
+                    summary = ingest_chain(conn, scraper, folder, today)
+            status = "ok" if summary["store_files"] else "empty"
             if status == "empty":
                 failures += 1
             log.info("summary %s", summary)
@@ -314,7 +410,7 @@ def run(chains: list[dict], dry_run: bool, from_dir: Path | None) -> int:
                     cur.execute(
                         """UPDATE ingest_runs SET finished_at = now(), status = %s, stores_count = %s,
                                prices_count = %s, changes_count = %s WHERE id = %s""",
-                        (status, summary["stores"], summary["prices"], summary["changes"], run_id),
+                        (status, summary["store_files"], summary["prices"], summary["changes"], run_id),
                     )
                 conn.commit()
         except Exception as exc:  # keep going with the other chains
@@ -331,6 +427,7 @@ def run(chains: list[dict], dry_run: bool, from_dir: Path | None) -> int:
                 conn.commit()
     if conn is not None:
         conn.close()
+    log.info("done: %d of %d chains failed or empty", failures, len(chains))
     return failures
 
 
@@ -345,18 +442,10 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     if args.list_chains:
-        from il_supermarket_scarper import ScraperFactory
-
-        for name in ScraperFactory.all_active():
-            print(getattr(name, "name", name))
+        print("\n".join(active_scrapers()))
         return 0
 
-    chains = load_config(args.config)
-    if args.chain:
-        wanted = {c.upper() for c in args.chain}
-        chains = [c for c in chains if c["scraper"] in wanted] or [
-            {"scraper": c, "stores": []} for c in wanted
-        ]
+    chains = [c.upper() for c in args.chain] if args.chain else load_config(args.config)
     failures = run(chains, args.dry_run, args.from_dir)
     return 1 if failures == len(chains) else 0
 

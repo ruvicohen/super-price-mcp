@@ -19,21 +19,25 @@ GitHub Actions (daily 05:00 IL)          Render web service
 
 | Tool | Returns |
 | --- | --- |
-| `data_status` | Last ingest per chain, row counts, latest price date |
-| `list_chains` | Chains with store counts |
-| `find_stores(city, chain, name, tracked_only)` | Stores and their ids |
-| `search_products(query_text, chain, city)` | Item codes matching a Hebrew name or barcode, with min/max price |
-| `get_prices(item_codes, chain, city, store_ids)` | Current price per store, cheapest first |
-| `get_price_history(item_code, chain, store_ids, days)` | Price changes over time |
-| `add_to_watchlist` / `remove_from_watchlist` / `get_watchlist` | Personal list of tracked items with today's min/max |
+| `data_status` | Last ingest per chain, totals, database size |
+| `list_chains` | Chains with store and product counts |
+| `find_stores(city, chain, name)` | Stores and their ids (ids are per chain) |
+| `search_products(query_text, chain)` | Item codes matching a Hebrew name or barcode, with min/max price nationwide |
+| `get_prices(item_codes, chain, city, store_ids)` | Current price in every store, cheapest first |
+| `compare_chains(item_codes, city)` | Min/max/average price per chain |
+| `get_store_prices(chain, store_id, query_text)` | Products and prices of one store |
+| `get_price_history(item_code, chain, store_ids, days)` | Price changes per store |
+| `add_to_watchlist` / `remove_from_watchlist` / `get_watchlist` | Personal list of items with today's min/max and cheapest store |
 
 Prices are shelf prices in ILS without promotions.
 
-## Choosing what to collect
+## What is collected
 
-All chains, all stores is tens of millions of rows, so `config/tracked.yaml`
-lists the chains and store ids to keep. With `stores: []` only the chain's
-store list is saved; use `find_stores` to look up ids and add them.
+Every store of every chain in `config/tracked.yaml` (`chains: all` by default),
+with the price of every product in every store. To fit a free 1 GB database,
+each product is stored once per chain with its stores and prices packed into
+arrays: all 427 Shufersal stores (2.3 million store prices) take about 35 MB,
+plus about 20 MB of history on the first day. History keeps only changes.
 
 ## Setup
 
@@ -63,7 +67,7 @@ pause takes up to a minute.
 ```
 pip install -e ".[server,ingest,dev]"
 export DATABASE_URL=postgresql://...
-python -m pricemap.ingest.run --chain SHUFERSAL      # one chain
+python -m pricemap.ingest.run --chain SHUFERSAL      # one chain, all its stores
 python -m pricemap.ingest.run --list-chains
 python -m pricemap.server.app                        # http://localhost:8000/mcp
 TEST_DATABASE_URL=postgresql://... pytest
@@ -71,7 +75,7 @@ TEST_DATABASE_URL=postgresql://... pytest
 
 ## Data model
 
-- `chains`, `stores` (with `tracked` = prices are collected)
-- `prices`: latest price per chain, store and item code
-- `price_history`: one row per price change, not per day
+- `chains`, `stores`
+- `products`: one row per chain and item code; `store_ids[i]` sells it at `prices[i]` agorot
+- `price_changes`: per chain, item and day, only the stores whose price changed
 - `watchlist`, `ingest_runs`

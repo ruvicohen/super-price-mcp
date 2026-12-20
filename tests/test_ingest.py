@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from pricemap.ingest.parse import file_timestamp, parse_price_file, parse_stores_file
-from pricemap.ingest.run import file_regex, ingest_chain, pick_latest
+from pricemap.ingest.run import ingest_chain, pick_latest
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -48,19 +48,6 @@ def test_pick_latest_and_timestamp():
     assert file_timestamp("PriceFull7290027600007-001-027-20261219-030000.xml") == "20261219030000"
 
 
-def test_file_regex():
-    import re
-
-    assert file_regex([]) == r"(?i)^stores?"
-    rx = re.compile(file_regex([1, 39]))
-    assert rx.search("PriceFull7290058140886-039-202612190300.gz")
-    assert rx.search("Stores7290058140886-000-202612190300.gz")
-    assert not rx.search("PriceFull7290058140886-139-202612190300.gz")
-    assert rx.search("PriceFull7290027600007-001-039-20261219-030000.gz")
-    assert not rx.search("PriceFull7290027600007-001-027-20261219-030000.gz")
-    assert file_regex("all") is None
-
-
 def test_store_id_from_name():
     from pricemap.ingest.run import store_id_from_name
 
@@ -68,31 +55,57 @@ def test_store_id_from_name():
     assert store_id_from_name("PriceFull7290058140886-039-202612190300.xml") == 39
 
 
+def test_merge_carries_over_missing_stores():
+    from pricemap.ingest.run import merge
+
+    merged, changed = merge({1: 500, 2: 650}, {1: 500, 2: 600, 3: 700, 4: 800}, carry_stores={3})
+    assert merged == {1: 500, 2: 650, 3: 700}  # store 4 sent a file without the item
+    assert changed == {2: 650}
+    merged, changed = merge({1: 500}, None, set())
+    assert changed == {1: 500}
+
+
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="needs TEST_DATABASE_URL")
-def test_load_and_history(monkeypatch):
+def test_load_and_history(tmp_path):
+    import shutil
+
     import psycopg
 
     from pricemap.db import SCHEMA
 
     url = os.environ["TEST_DATABASE_URL"]
-    monkeypatch.setenv("DATABASE_URL", url)
     with psycopg.connect(url) as conn:
         conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         conn.execute(SCHEMA)
         conn.commit()
 
-        s = ingest_chain(conn, "SHUFERSAL", [1], FIX / "Shufersal", date(2026, 12, 19))
-        assert s["stores"] == 2 and s["prices"] == 3 and s["changes"] == 3
-        # Same prices next day: no new history rows.
-        s = ingest_chain(conn, "SHUFERSAL", [1], FIX / "Shufersal", date(2026, 12, 20))
+        s = ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 19))
+        assert s["stores"] == 2 and s["products"] == 3 and s["prices"] == 3 and s["changes"] == 3
+        # A second run on the same day keeps that day's changes.
+        ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 19))
+        assert conn.execute("SELECT count(*) FROM price_changes").fetchone()[0] == 3
+        # Same prices next day: no changes.
+        s = ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 20))
         assert s["changes"] == 0
-        conn.execute("UPDATE prices SET price = 9.99 WHERE item_code = '7290004131074'")
+        conn.execute("UPDATE products SET prices = '{999}' WHERE item_code = '7290004131074'")
         conn.commit()
-        s = ingest_chain(conn, "SHUFERSAL", [1], FIX / "Shufersal", date(2026, 12, 21))
+        s = ingest_chain(conn, "SHUFERSAL", FIX / "Shufersal", date(2026, 12, 21))
         assert s["changes"] == 1
-        ingest_chain(conn, "RAMI_LEVY", [39], FIX / "RamiLevy", date(2026, 12, 21))
-        tracked = conn.execute("SELECT count(*) FROM stores WHERE tracked").fetchone()[0]
-        assert tracked == 2
+        row = conn.execute(
+            "SELECT store_ids, prices, min_price FROM products WHERE item_code = '7290004131074'"
+        ).fetchone()
+        assert row == ([1], [690], Decimal("6.90"))
+        assert conn.execute("SELECT count(*) FROM price_changes").fetchone()[0] == 4
+
+        # A day without store 1's file keeps its prices (store is still listed).
+        only_stores = tmp_path / "Shufersal"
+        only_stores.mkdir()
+        shutil.copy(FIX / "Shufersal/Stores7290027600007-000-202612190201.xml", only_stores)
+        ingest_chain(conn, "SHUFERSAL", only_stores, date(2026, 12, 22))
+        assert conn.execute("SELECT count(*) FROM products").fetchone()[0] == 3
+
+        ingest_chain(conn, "RAMI_LEVY", FIX / "RamiLevy", date(2026, 12, 21))
+        assert conn.execute("SELECT count(*) FROM products").fetchone()[0] == 4
 
 
 def test_city_name_from_cbs_code():
