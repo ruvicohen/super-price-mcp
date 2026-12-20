@@ -26,6 +26,8 @@ for user in sys.argv[1:] or ["osherad"]:
         print("FTP FAILED:", type(exc).__name__, exc)
     try:
         s = requests.Session()
+        s.verify = False  # the site's certificate does not match its host name
+        requests.packages.urllib3.disable_warnings()
         r = s.get(f"https://{HOST}/login", timeout=60)
         print("web login page:", r.status_code, len(r.text))
         csrf = re.search(r'name="csrftoken"\s+content="([^"]+)"', r.text)
@@ -40,7 +42,14 @@ for user in sys.argv[1:] or ["osherad"]:
                    timeout=120)
         data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         rows = data.get("aaData", [])
-        print("web dir:", r.status_code, len(rows), [x.get("fname") for x in rows[:3]],
-              [x.get("fname") for x in rows[-2:]])
+        print("web dir:", r.status_code, r.headers.get("content-type"), len(rows),
+              [x.get("fname") for x in rows[:3]], [x.get("fname") for x in rows[-2:]])
+        if not rows:
+            print("body:", r.text[:300])
+        import ssl, socket
+        ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+        with ctx.wrap_socket(socket.create_connection((HOST, 443), 20), server_hostname=HOST) as so:
+            cert = so.getpeercert(binary_form=True)
+        print("cert bytes", len(cert), "subject hint:", re.findall(rb"[a-z0-9*.-]+\.co\.il|[a-z0-9*.-]+\.com", cert)[:5])
     except Exception as exc:  # noqa: BLE001
         print("WEB FAILED:", type(exc).__name__, exc)
