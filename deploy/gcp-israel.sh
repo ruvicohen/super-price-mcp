@@ -11,14 +11,21 @@ CHAINS="${CHAINS:-HAZI_HINAM NETIV_HASED SUPER_PHARM YELLOW}"
 ARGS=$(for c in $CHAINS; do printf -- "--chain,%s," "$c"; done | sed 's/,$//')
 
 gcloud config set project "$PROJECT"
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
   cloudscheduler.googleapis.com secretmanager.googleapis.com artifactregistry.googleapis.com
 
 printf %s "$DATABASE_URL" | gcloud secrets create database-url --data-file=- 2>/dev/null \
   || printf %s "$DATABASE_URL" | gcloud secrets versions add database-url --data-file=-
 NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+SA="${NUMBER}-compute@developer.gserviceaccount.com"
+# New projects no longer give the default account these roles automatically.
+for role in roles/cloudbuild.builds.builder roles/run.invoker roles/logging.logWriter; do
+  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
+    --role="$role" --condition=None >/dev/null
+done
 gcloud secrets add-iam-policy-binding database-url \
-  --member="serviceAccount:${NUMBER}-compute@developer.gserviceaccount.com" \
+  --member="serviceAccount:$SA" \
   --role=roles/secretmanager.secretAccessor >/dev/null
 
 gcloud run jobs deploy "$JOB" --source . --region "$REGION" \
@@ -28,7 +35,7 @@ gcloud run jobs deploy "$JOB" --source . --region "$REGION" \
 gcloud scheduler jobs create http "$JOB-daily" --location "$REGION" \
   --schedule "30 5 * * *" --time-zone "Asia/Jerusalem" \
   --uri "https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs/$JOB:run" \
-  --http-method POST --oauth-service-account-email "${NUMBER}-compute@developer.gserviceaccount.com" \
+  --http-method POST --oauth-service-account-email "$SA" \
   2>/dev/null || echo "scheduler job already exists"
 
 echo "Running once now to check..."
