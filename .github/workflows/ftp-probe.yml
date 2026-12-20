@@ -1,0 +1,12 @@
+name: FTP probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tools/ftp_probe.py osherad RamiLevi Keshet yohananof
