@@ -9,10 +9,19 @@ if [ -z "${DATABASE_URL:-}" ]; then
   read -r DATABASE_URL < /dev/tty
 fi
 : "${DATABASE_URL:?set DATABASE_URL}"
-# Default: the project Cloud Shell is set to, else the account's only project.
-PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}"
-if [ -z "$PROJECT" ]; then
-  PROJECT=$(gcloud projects list --format='value(projectId)' --limit=1)
+# Pick the project: PROJECT=<id> if given, the only project if there is one,
+# otherwise ask which one (numbered list).
+if [ -z "${PROJECT:-}" ]; then
+  mapfile -t PROJECTS < <(gcloud projects list --format='value(projectId,name)' --sort-by=createTime)
+  if [ "${#PROJECTS[@]}" -eq 1 ]; then
+    PROJECT=$(echo "${PROJECTS[0]}" | cut -f1)
+  elif [ "${#PROJECTS[@]}" -gt 1 ]; then
+    echo "Your Google Cloud projects:"
+    for i in "${!PROJECTS[@]}"; do echo "  $((i+1))) ${PROJECTS[$i]}"; done
+    echo "Type the number of the project to use and press Enter:"
+    read -r N < /dev/tty
+    PROJECT=$(echo "${PROJECTS[$((N-1))]}" | cut -f1)
+  fi
 fi
 : "${PROJECT:?no Google Cloud project found; set PROJECT=<project id>}"
 echo "Using project: $PROJECT"
