@@ -12,12 +12,16 @@ on:
 
 concurrency:
   group: daily-ingest
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   ingest:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,7 +38,7 @@ jobs:
           TZ: Asia/Jerusalem
         run: |
           if [ -n "${{ inputs.chain }}" ]; then
-            python -m pricemap.ingest.run --chain "${{ inputs.chain }}"
+            python -m pricemap.ingest.run --chain "${{ inputs.chain }}" --shard "${{ matrix.shard }}/5"
           else
-            python -m pricemap.ingest.run
+            python -m pricemap.ingest.run --shard "${{ matrix.shard }}/5"
           fi

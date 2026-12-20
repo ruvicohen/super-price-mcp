@@ -126,6 +126,8 @@ def connect(**kwargs) -> psycopg.Connection:
 
 def init_schema(conn: psycopg.Connection) -> None:
     with conn.cursor() as cur:
+        # Parallel ingest jobs start together; create the schema one at a time.
+        cur.execute("SELECT pg_advisory_xact_lock(727274)")
         cur.execute(SCHEMA)
     conn.commit()
 

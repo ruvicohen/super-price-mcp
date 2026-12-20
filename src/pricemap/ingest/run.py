@@ -72,14 +72,18 @@ def load_config(path: Path) -> list[str]:
 # --------------------------------------------------------------------------- download
 
 
-def download(scraper: str, target: Path) -> Path:
-    """Download the chain's Stores and PriceFull files into ``target``."""
+def download(scraper: str, target: Path, day: date) -> Path:
+    """Download the chain's Stores and PriceFull files of ``day`` into ``target``.
+
+    Chain sites list months of old files, so only the given day's files are taken.
+    """
     from il_supermarket_scarper import FileTypesFilters, ScarpingTask
     from il_supermarket_scarper.utils import DumpFolderNames
 
     task = ScarpingTask(
         enabled_scrapers=[scraper],
         files_types=[FileTypesFilters.STORE_FILE.name, FileTypesFilters.PRICE_FULL_FILE.name],
+        file_name_regex=rf"-{day:%Y%m%d}",
         multiprocessing=1,
         output_configuration={"output_mode": "disk", "base_storage_path": str(target)},
         status_configuration={"database_type": "json", "base_path": str(target / "status")},
@@ -377,58 +381,104 @@ def ingest_chain(conn, scraper: str, folder: Path, today: date) -> dict:
     return summary
 
 
+def _connect():
+    from pricemap.db import connect
+
+    return connect()
+
+
+def _record(conn, run_id, **fields) -> None:
+    sets = ", ".join(f"{k} = %({k})s" for k in fields)
+    with conn.cursor() as cur:
+        cur.execute(f"UPDATE ingest_runs SET finished_at = now(), {sets} WHERE id = %(id)s",
+                    {**fields, "id": run_id})
+    conn.commit()
+
+
+def ingest_one(scraper: str, dry_run: bool, from_dir: Path | None, today: date) -> dict:
+    """Download (today's files, else yesterday's) and load one chain.
+
+    The database connection is opened only after the download, because a
+    connection left idle during a long download is closed by the server.
+    """
+    if from_dir is not None:
+        conn = None if dry_run else _connect()
+        try:
+            return ingest_chain(conn, scraper, from_dir, today)
+        finally:
+            if conn is not None:
+                conn.close()
+    for day in (today, today - timedelta(days=1)):
+        with tempfile.TemporaryDirectory(prefix=f"dl-{scraper}-") as tmp:
+            folder = download(scraper, Path(tmp), day)
+            _, price_files = pick_latest(folder)
+            if not price_files and day == today:
+                log.info("%s: no files for %s yet, trying the day before", scraper, day)
+                continue
+            conn = None if dry_run else _connect()
+            try:
+                summary = ingest_chain(conn, scraper, folder, today)
+            finally:
+                if conn is not None:
+                    conn.close()
+            summary["files_date"] = day.isoformat()
+            return summary
+    raise AssertionError("unreachable")
+
+
 def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
     today = datetime.now(TZ).date()
-    conn = None
     if not dry_run:
-        from pricemap.db import connect, init_schema
+        from pricemap.db import init_schema
 
-        conn = connect()
-        init_schema(conn)
+        with _connect() as conn:
+            init_schema(conn)
 
     failures = 0
     for scraper in chains:
         run_id = None
-        if conn is not None:
-            with conn.cursor() as cur:
-                cur.execute("INSERT INTO ingest_runs (chain) VALUES (%s) RETURNING id", (scraper,))
-                run_id = cur.fetchone()[0]
-            conn.commit()
+        if not dry_run:
+            with _connect() as conn:
+                run_id = conn.execute(
+                    "INSERT INTO ingest_runs (chain) VALUES (%s) RETURNING id", (scraper,)
+                ).fetchone()[0]
+                conn.commit()
         try:
-            if from_dir is not None:
-                summary = ingest_chain(conn, scraper, from_dir, today)
-            else:
-                with tempfile.TemporaryDirectory(prefix=f"dl-{scraper}-") as tmp:
-                    folder = download(scraper, Path(tmp))
-                    summary = ingest_chain(conn, scraper, folder, today)
+            summary = ingest_one(scraper, dry_run, from_dir, today)
             status = "ok" if summary["store_files"] else "empty"
             if status == "empty":
                 failures += 1
             log.info("summary %s", summary)
-            if conn is not None:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """UPDATE ingest_runs SET finished_at = now(), status = %s, stores_count = %s,
-                               prices_count = %s, changes_count = %s WHERE id = %s""",
-                        (status, summary["store_files"], summary["prices"], summary["changes"], run_id),
-                    )
-                conn.commit()
+            if not dry_run:
+                with _connect() as conn:
+                    _record(conn, run_id, status=status, stores_count=summary["store_files"],
+                            prices_count=summary["prices"], changes_count=summary["changes"])
         except Exception as exc:  # keep going with the other chains
             failures += 1
             log.error("%s failed: %s", scraper, exc)
             traceback.print_exc()
-            if conn is not None:
-                conn.rollback()
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE ingest_runs SET finished_at = now(), status = 'failed', error = %s WHERE id = %s",
-                        (str(exc)[:2000], run_id),
-                    )
-                conn.commit()
-    if conn is not None:
-        conn.close()
+            if not dry_run:
+                try:
+                    with _connect() as conn:
+                        _record(conn, run_id, status="failed", error=str(exc)[:2000])
+                except Exception:  # noqa: BLE001 - the failure is already logged
+                    log.exception("could not record the failure of %s", scraper)
     log.info("done: %d of %d chains failed or empty", failures, len(chains))
     return failures
+
+
+def shard(chains: list[str], index: int, count: int) -> list[str]:
+    """Part ``index`` of ``count``. Shufersal, by far the largest chain, gets
+    shard 0 to itself when there is more than one shard."""
+    if count <= 1:
+        return list(chains)
+    big = [c for c in chains if c == "SHUFERSAL"]
+    rest = [c for c in chains if c != "SHUFERSAL"]
+    if not big:
+        return [c for i, c in enumerate(rest) if i % count == index]
+    if index == 0:
+        return big
+    return [c for i, c in enumerate(rest) if i % (count - 1) == index - 1]
 
 
 def main(argv=None) -> int:
@@ -438,6 +488,8 @@ def main(argv=None) -> int:
     parser.add_argument("--from-dir", type=Path, help="parse files already on disk instead of downloading")
     parser.add_argument("--dry-run", action="store_true", help="parse only, do not write to the database")
     parser.add_argument("--list-chains", action="store_true")
+    parser.add_argument("--shard", default="0/1",
+                        help="run part i of n of the chains, e.g. 2/4 (for parallel jobs)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -446,6 +498,11 @@ def main(argv=None) -> int:
         return 0
 
     chains = [c.upper() for c in args.chain] if args.chain else load_config(args.config)
+    index, count = (int(x) for x in args.shard.split("/"))
+    chains = shard(chains, index, count)
+    log.info("chains in this run: %s", ", ".join(chains))
+    if not chains:
+        return 0
     failures = run(chains, args.dry_run, args.from_dir)
     return 1 if failures == len(chains) else 0
 

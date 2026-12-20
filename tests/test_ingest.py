@@ -124,3 +124,13 @@ def test_parse_real_shufersal_2026_format():
     assert item.item_code == "10900302814" and item.price == Decimal("10.00")
     assert item.manufacturer == "ריינולדס"
     assert item.price_updated_at.year == 2025
+
+
+def test_shard_covers_every_chain_once():
+    from pricemap.ingest.run import shard
+
+    chains = ["A", "SHUFERSAL", "B", "C", "D", "E"]
+    parts = [shard(chains, i, 5) for i in range(5)]
+    assert parts[0] == ["SHUFERSAL"]
+    assert sorted(sum(parts, [])) == sorted(chains)
+    assert shard(chains, 0, 1) == chains
