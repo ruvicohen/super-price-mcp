@@ -92,6 +92,15 @@ def test_tools(loaded):
     top = basket["full_baskets"][0]
     assert top["lines"][0]["qty"] == 2 and top["total"] == round(sum(l["line_total"] for l in top["lines"]), 2)
     assert app.compare_basket(["7290004131074"], chain="SHUFERSAL")["full_baskets"]
+    # size: the milk is 1 liter, so "חלב 1 ליטר" matches and "חלב 2 ליטר" does not
+    sized = app.compare_basket(["חלב 1 ליטר"], chain="SHUFERSAL")
+    assert sized["line_sizes"][0]["size"] == 1000
+    line = sized["full_baskets"][0]["lines"][0]
+    assert line["size"] == 1000 and line["price_per_liter_or_kg"] == 6.9
+    other = app.compare_basket(["חלב 2 ליטר"], chain="SHUFERSAL")
+    assert other["full_baskets"] == [] and other["partial_baskets"][0]["other_sizes"] == ["חלב 2 ליטר"]
+    assert app.compare_basket(["חלב"], chain="SHUFERSAL")["line_sizes"][0]["size"] == 1000
+    assert app.find_products("במבה")["results"][0]["size"] == 80
     assert app.find_products("חלב -טרה")["results"] == []
     assert app.find_products("חלב")["results"][0]["fit"] == 0
     assert app.find_products("ליטר")["results"][0]["fit"] == 1

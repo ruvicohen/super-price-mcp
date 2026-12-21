@@ -6,7 +6,7 @@ import os
 
 import psycopg
 
-SCHEMA = """
+SCHEMA = r"""
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE TABLE IF NOT EXISTS chains (
@@ -170,6 +170,20 @@ SELECT lower(t), a FROM (VALUES
 ) AS v(t, a)
 WHERE NOT EXISTS (SELECT 1 FROM search_aliases)  -- seed once only
 ON CONFLICT DO NOTHING;
+
+-- Package size in ml or grams, from the name ("1 ליטר", "500ג") or the
+-- quantity and unit fields; NULL when unknown.
+CREATE OR REPLACE FUNCTION item_size(name text, qty numeric, unit text) RETURNS numeric
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
+SELECT CASE WHEN s > 0 AND s < 100000 THEN round(s, 1) END FROM (SELECT COALESCE(
+    (SELECT CASE WHEN m[2] IN ('ליטר', 'ליטרים', 'ל', 'ל''', 'קילוגרם', 'קילו', 'ק"ג', 'ק''ג', 'קג')
+                 THEN m[1]::numeric * 1000 ELSE m[1]::numeric END
+     FROM regexp_match(name,
+        '(\d+(?:\.\d+)?)\s*(מיליליטר|ליטרים|ליטר|קילוגרם|קילו|גרם|מ"ל|מ''ל|מל|ק"ג|ק''ג|קג|גר|ל''|ג''|ל|ג)(?![א-ת])') AS m),
+    CASE WHEN unit IN ('מיליליטר', 'מ''ל', 'מל''', 'מ"ל', 'מל', 'סמ"ק', 'גרם', 'גרמים', 'ג"ר') THEN qty
+         WHEN unit IN ('ליטר', 'ליטרים', 'קילוגרם', 'קילוגרמים', 'ק"ג', 'קילו', 'קג', 'KG') THEN qty * 1000
+    END) AS s) x
+$f$;
 
 CREATE TABLE IF NOT EXISTS ingest_runs (
     id            BIGSERIAL PRIMARY KEY,

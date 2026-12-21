@@ -321,8 +321,9 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
     if not (city or store_ids):
         return query(
             f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
-                       p.quantity, p.unit_qty, p.min_price, p.max_price, p.stores_count AS stores,
-                       {rank} AS fit
+                       p.quantity, p.unit_qty, {SIZE_SQL} AS size, p.min_price, p.max_price,
+                       round(p.min_price * 1000 / NULLIF({SIZE_SQL}, 0), 2) AS price_per_liter_or_kg,
+                       p.stores_count AS stores, {rank} AS fit
                 FROM products p JOIN chains c USING (chain_id)
                 WHERE {CHAIN_FILTER} AND {match}
                 ORDER BY fit, p.min_price, p.item_name LIMIT %(limit)s""",
@@ -331,8 +332,10 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
     return query(
         f"""SELECT c.name AS chain_name, p.item_code, min(p.item_name) AS item_name,
                    min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
-                   min(p.unit_qty) AS unit_qty,
+                   min(p.unit_qty) AS unit_qty, min({SIZE_SQL}) AS size,
                    min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
+                   round(min(x.agorot) * 10.0 / NULLIF(min({SIZE_SQL}), 0), 2)
+                       AS price_per_liter_or_kg,
                    count(*) AS stores,
                    (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
                        AS cheapest_store,
@@ -383,7 +386,9 @@ def find_products(
     Order: best `fit` first (0 = the name starts with the word, e.g. "שמן
     קנולה" for "שמן"; 1 = a later word starts with it; 2 = only inside a word,
     e.g. "סרדינים בשמן"), then cheapest, up to `limit` rows. Chains cut long
-    names (Rami Levy keeps 20 letters), so check quantity/unit_qty for the size. Then use get_prices for every store."""
+    names (Rami Levy keeps 20 letters): `size` is the package size in ml or
+    grams (from the name or the quantity fields, null if unknown) and
+    price_per_liter_or_kg compares packs of different sizes. Then use get_prices for every store."""
     text, excludes = _excludes(query_text)
     groups = _expand(text)
     searched = [" ".join("/".join(alts) for alts in g) for g in groups]
@@ -467,6 +472,25 @@ def remove_alias(word: str, alias: str) -> dict:
 
 
 BASKET_QTY = re.compile(r"^\s*(\d{1,2})\s*[*xX×]\s*")
+# Same units as the item_size() SQL function: a size written in a line.
+SIZE_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(מיליליטר|ליטרים|ליטר|קילוגרם|קילו|גרם|מ\"ל|מ'ל|מל|ק\"ג|ק'ג|קג|גר|ל'|ג'|ל|ג)(?![א-ת])")
+SIZE_THOUSANDS = {"ליטר", "ליטרים", "ל", "ל'", "קילוגרם", "קילו", 'ק"ג', "ק'ג", "קג"}
+SIZE_SQL = "item_size(p.item_name, p.quantity, p.unit_qty)"
+
+
+def _line_size(text: str) -> tuple[str, float | None]:
+    """Split "מיץ ענבים 1 ליטר" into ("מיץ ענבים", 1000.0)."""
+    m = SIZE_RE.search(text)
+    if not m:
+        return text, None
+    size = float(m.group(1)) * (1000 if m.group(2) in SIZE_THOUSANDS else 1)
+    return (text[:m.start()] + " " + text[m.end():]).strip(), size
+
+
+def _per_unit(agorot: int, size) -> float | None:
+    """Price per liter or kg."""
+    return round(agorot / 100 * 1000 / float(size), 2) if size else None
 
 
 @mcp.tool()
@@ -482,22 +506,29 @@ def compare_basket(
 
     items: one entry per basket line, written like a find_products search:
     short words, "|" between other names, "-word" to leave names out,
-    or a barcode. Prefix "2*" for a quantity. Example:
-    ["2*חלב 3%", "נייר מגבת | מגבת רב שימושית | מגבות נייר", "שמן קנולה | שמן -שמנת",
+    or a barcode. Prefix "2*" for a quantity. Write the size when it matters
+    ("מיץ ענבים 1 ליטר", "מיונז 500 גרם"). Example:
+    ["2*חלב 3% 1 ליטר", "נייר מגבת | מגבת רב שימושית", "שמן קנולה 1 ליטר",
      "מיונז", "7290000433103"]. Give city, chain or store_ids (required).
 
-    For every store in the area it takes, for each line, the cheapest product
-    among those that fit best: names that START with the line's first word
-    ("שמן קנולה" for "שמן") beat names that only contain it ("סרדינים בשמן"). Stores are ranked by total ONLY among stores that have every line
+    Size: every line is compared at ONE size in all stores - the size you
+    wrote, otherwise the size most stores carry (shown as `size` in
+    `line_sizes`, ml or grams). Products within -25%/+30% of it count; a store
+    that has the product only in other sizes is missing that line. Products
+    whose size is unknown count too, after the ones of the right size.
+
+    For every store it then takes, for each line, the cheapest product among
+    those that fit best: names that START with the line's first word ("שמן
+    קנולה" for "שמן") beat names that only contain it ("סרדינים בשמן").
+    Stores are ranked by total ONLY among stores that have every line
     (`full_baskets`); stores missing lines are listed apart in
     `partial_baskets` with what is missing, and never ranked against full ones.
-    `cheapest_per_line` shows the lowest price of each line anywhere in the area.
+    `cheapest_per_line` shows the lowest price of each line in the area.
 
-    The cheapest match can be the wrong product or size (e.g. a small pack, or
-    "שמנת" for "שמן"): check item_name and quantity in `lines`, and if a line
-    picks the wrong thing, call again with more words, "-word" or a barcode.
-    Lines in `not_found` matched nothing in the area: search them with
-    find_products using other names. Shelf prices, without promotions."""
+    Still check item_name and size in `lines`; if a line picks the wrong
+    thing, call again with more words, "-word", a size or a barcode. Lines in
+    `not_found` matched nothing in the area: search them with find_products.
+    Shelf prices, without promotions."""
     if not (city or chain or store_ids):
         raise ValueError("Give a city, chain or store_ids for the basket comparison.")
     if not items:
@@ -505,13 +536,17 @@ def compare_basket(
     if len(items) > 40:
         raise ValueError("At most 40 basket lines")
     params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
-    lines, selects = [], []
+    lines, selects, t_idx, t_size = [], [], [], []
     for i, raw in enumerate(items):
         m = BASKET_QTY.match(raw)
         qty = int(m.group(1)) if m else 1
-        text, excludes = _excludes(raw[m.end():] if m else raw)
+        text, size = _line_size(raw[m.end():] if m else raw)
+        text, excludes = _excludes(text)
         groups = _expand(text)
         lines.append({"item": raw, "qty": max(qty, 1)})
+        if size:
+            t_idx.append(i)
+            t_size.append(size)
         if not groups:
             continue
         match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, f"b{i}",
@@ -519,12 +554,13 @@ def compare_basket(
         rank = _rank_sql(groups, "p.item_name", params, f"r{i}")
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
-                       p.unit_qty, x.store_id, x.agorot, {rank} AS fit
+                       p.unit_qty, x.store_id, x.agorot, {rank} AS fit, {SIZE_SQL} AS size
                 FROM products p JOIN area_chain ac USING (chain_id)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND {match}""")
     if not selects:
         raise ValueError("No search words in items")
+    params |= {"t_idx": t_idx, "t_size": t_size}
     rows = query(
         f"""WITH area AS (
                 SELECT s.chain_id, s.store_id FROM stores s JOIN chains c USING (chain_id)
@@ -532,45 +568,63 @@ def compare_basket(
                   AND (%(store_ids)s::int[] IS NULL OR s.store_id = ANY(%(store_ids)s))),
             area_chain AS (SELECT chain_id, array_agg(store_id) AS ids FROM area GROUP BY chain_id),
             cand AS ({" UNION ALL ".join(selects)}),
+            -- a mere substring match ("סרדינים בשמן" for "שמן") only counts
+            -- when no store has a real match
+            fitting AS (
+                SELECT * FROM (SELECT *, min(fit) OVER (PARTITION BY idx) AS best FROM cand) c
+                WHERE fit <= greatest(best, 1)),
+            given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
+            target AS (
+                SELECT f.idx, coalesce(max(g.size),
+                       mode() WITHIN GROUP (ORDER BY f.size) FILTER (WHERE f.fit = f.best)) AS size
+                FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
+            sized AS (
+                SELECT f.*, t.size AS target_size,
+                       CASE WHEN t.size IS NULL OR f.size IS NULL THEN 1
+                            WHEN f.size BETWEEN t.size * 0.75 AND t.size * 1.3 THEN 0
+                            ELSE 2 END AS size_class
+                FROM fitting f JOIN target t USING (idx)),
             best AS (
                 SELECT DISTINCT ON (idx, chain_id, store_id) *
-                FROM cand ORDER BY idx, chain_id, store_id, fit, agorot, item_name)
+                FROM sized ORDER BY idx, chain_id, store_id, size_class, fit, agorot, item_name)
             SELECT b.*, c.name AS chain_name, s.name AS store_name, s.city, s.address
             FROM best b JOIN chains c USING (chain_id)
             LEFT JOIN stores s ON s.chain_id = b.chain_id AND s.store_id = b.store_id""",
         params,
     )
-    # A store whose only match for a line merely contains the word inside
-    # another word ("סרדינים בשמן" for "שמן") lacks that line, when other
-    # stores have a real match.
-    best_fit: dict[int, int] = {}
-    for r in rows:
-        best_fit[r["idx"]] = min(best_fit.get(r["idx"], 2), r["fit"])
-    rows = [r for r in rows if r["fit"] <= max(best_fit[r["idx"]], 1)]
     n = len(lines)
+    targets = {r["idx"]: r["target_size"] for r in rows}
+    other_size = {r["idx"] for r in rows if r["size_class"] == 2}
     stores: dict = {}
     for r in rows:
         key = (r["chain_id"], r["store_id"])
         st = stores.setdefault(key, {
             "chain_name": r["chain_name"], "chain_id": r["chain_id"], "store_id": r["store_id"],
             "store_name": r["store_name"], "city": r["city"], "address": r["address"],
-            "lines": {}})
+            "lines": {}, "other_sizes": []})
+        if r["size_class"] == 2:  # only other sizes here
+            st["other_sizes"].append(lines[r["idx"]]["item"])
+            continue
         q = lines[r["idx"]]["qty"]
         st["lines"][r["idx"]] = {
             "item": lines[r["idx"]]["item"], "qty": q, "price": r["agorot"] / 100,
             "line_total": round(q * r["agorot"] / 100, 2), "item_name": r["item_name"],
-            "item_code": r["item_code"], "quantity": r["quantity"], "unit_qty": r["unit_qty"]}
+            "item_code": r["item_code"], "size": r["size"],
+            "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"])}
     full, partial = [], []
     for st in stores.values():
         found = st.pop("lines")
-        st["total"] = round(sum(l["line_total"] for l in found.values()), 2)
+        if not st["other_sizes"]:
+            del st["other_sizes"]
         st["found"] = f"{len(found)}/{n}"
+        total = round(sum(l["line_total"] for l in found.values()), 2)
         if len(found) == n:
+            st["total"] = total
             st["lines"] = [found[i] for i in sorted(found)]
             full.append(st)
         else:
             st["missing"] = [lines[i]["item"] for i in range(n) if i not in found]
-            st["total_of_found"] = st.pop("total")
+            st["total_of_found"] = total
             st["_n"] = len(found)
             partial.append(st)
     full.sort(key=lambda st: st["total"])
@@ -579,24 +633,31 @@ def compare_basket(
         del st["_n"]
     cheapest: dict = {}
     for r in rows:
-        if r["idx"] not in cheapest or (r["fit"], r["agorot"]) < (cheapest[r["idx"]]["fit"],
-                                                                  cheapest[r["idx"]]["agorot"]):
-            cheapest[r["idx"]] = r
-    per_line = [{"item": lines[i]["item"], "price": cheapest[i]["agorot"] / 100,
-                 "item_name": cheapest[i]["item_name"], "quantity": cheapest[i]["quantity"],
-                 "store": f'{cheapest[i]["chain_name"]} - {cheapest[i]["store_name"]}'}
-                for i in sorted(cheapest)]
-    not_found = [lines[i]["item"] for i in range(n) if i not in cheapest]
+        if r["size_class"] == 2:
+            continue
+        k = (r["size_class"], r["fit"], r["agorot"])
+        if r["idx"] not in cheapest or k < cheapest[r["idx"]][0]:
+            cheapest[r["idx"]] = (k, r)
+    per_line = [{"item": lines[i]["item"], "price": r["agorot"] / 100,
+                 "item_name": r["item_name"], "size": r["size"],
+                 "store": f'{r["chain_name"]} - {r["store_name"]}'}
+                for i, (_, r) in sorted(cheapest.items())]
+    not_found = [lines[i]["item"] for i in range(n) if i not in targets]
     if not stores:
         hint = "No store in this area matched any line. Check the city name with find_stores."
     elif not full:
         hint = ("No store has every line. partial_baskets shows which lines each store is "
                 "missing; search those lines with find_products and other names, or drop them.")
     else:
-        hint = ("Ranked only stores that have every line. Check item_name/quantity of each "
-                "line: the cheapest match may be a different product or size.")
-    return {"lines": [l["item"] for l in lines], "stores_with_matches": len(stores),
-            "full_baskets_count": len(full), "hint": hint, "not_found": not_found,
+        hint = ("Ranked only stores that have every line, each line at the size in "
+                "line_sizes. Check item_name and size of each line.")
+    if other_size:
+        hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
+                 "in the line to compare another size.")
+    return {"lines": [l["item"] for l in lines],
+            "line_sizes": [{"item": lines[i]["item"], "size": targets.get(i)} for i in range(n)],
+            "stores_with_matches": len(stores), "full_baskets_count": len(full), "hint": hint,
+            "not_found": not_found,
             "full_baskets": full[:max(1, min(int(max_stores), 30))],
             "partial_baskets": partial[:5], "cheapest_per_line": per_line}
 
