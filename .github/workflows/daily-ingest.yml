@@ -2,7 +2,9 @@ name: Daily price ingest
 
 on:
   schedule:
-    - cron: "0 3 * * *"   # 05:00 Israel (winter), 06:00 (summer)
+    # 18:00 Israel (winter). Rami Levy, Osher Ad and others upload their files
+    # during the day, so their folders are empty early in the morning.
+    - cron: "0 16 * * *"
   workflow_dispatch:
     inputs:
       chain:

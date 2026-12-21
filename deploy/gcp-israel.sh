@@ -37,10 +37,10 @@ if [ -z "${DETACHED:-}" ]; then
 fi
 REGION=me-west1
 JOB=price-ingest-israel
-# Chains whose sites refuse GitHub's servers (checked 2026-12-20).
-CHAINS="${CHAINS:-RAMI_LEVY OSHER_AD YOHANANOF VICTORY_NEW_SOURCE YAYNO_BITAN_AND_CARREFOUR \
-TIV_TAAM KESHET DOR_ALON POLIZER SALACH_DABACH SUPER_YUDA FRESH_MARKET_AND_SUPER_DOSH \
-MAHSANI_ASHUK_NEW_SOURCE HET_COHEN_NEW_SOURCE HAZI_HINAM NETIV_HASED SUPER_PHARM YELLOW STOP_MARKET}"
+# Chains whose sites refuse servers outside Israel or stall from GitHub; the
+# rest run in GitHub Actions (config/tracked.yaml excludes these).
+CHAINS="${CHAINS:-HAZI_HINAM NETIV_HASED SUPER_PHARM YAYNO_BITAN_AND_CARREFOUR \
+VICTORY_NEW_SOURCE MAHSANI_ASHUK_NEW_SOURCE HET_COHEN_NEW_SOURCE YELLOW}"
 
 gcloud config set project "$PROJECT"
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
@@ -67,8 +67,7 @@ gcloud run jobs deploy "$JOB" --source . --region "$REGION" \
 # Cloud Scheduler may not be offered in every region; fall back to Europe.
 SCHED_REGION=$REGION
 gcloud scheduler locations list --format='value(locationId)' | grep -qx "$REGION" || SCHED_REGION=europe-west1
-# 19:00: the publishedprices chains (Rami Levy, Osher Ad, ...) upload their
-# files during the morning and noon, so an early run finds their folders empty.
+# 19:00 Israel time, when every chain has published the day's files.
 SCHEDULE="${SCHEDULE:-0 19 * * *}"
 gcloud scheduler jobs create http "$JOB-daily" --location "$SCHED_REGION" \
   --schedule "$SCHEDULE" --time-zone "Asia/Jerusalem" \
