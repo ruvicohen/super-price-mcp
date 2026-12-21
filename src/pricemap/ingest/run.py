@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import array
 import csv
 import logging
@@ -592,7 +593,11 @@ def main(argv=None) -> int:
         print("\n".join(active_scrapers()))
         return 0
 
-    chains = [c.upper() for c in args.chain] if args.chain else load_config(args.config)
+    env_chains = os.environ.get("INGEST_CHAINS", "").replace(",", " ").split()
+    if args.chain or env_chains:
+        chains = [c.upper() for c in (args.chain or env_chains)]
+    else:
+        chains = load_config(args.config)
     index, count = (int(x) for x in args.shard.split("/"))
     chains = shard(chains, index, count)
     log.info("chains in this run: %s", ", ".join(chains))

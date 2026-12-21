@@ -41,7 +41,6 @@ JOB=price-ingest-israel
 CHAINS="${CHAINS:-RAMI_LEVY OSHER_AD YOHANANOF VICTORY_NEW_SOURCE YAYNO_BITAN_AND_CARREFOUR \
 TIV_TAAM KESHET DOR_ALON POLIZER SALACH_DABACH SUPER_YUDA FRESH_MARKET_AND_SUPER_DOSH \
 MAHSANI_ASHUK_NEW_SOURCE HET_COHEN_NEW_SOURCE HAZI_HINAM NETIV_HASED SUPER_PHARM YELLOW STOP_MARKET}"
-ARGS=$(for c in $CHAINS; do printf -- "--chain,%s," "$c"; done | sed 's/,$//')
 
 gcloud config set project "$PROJECT"
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
@@ -62,7 +61,7 @@ gcloud secrets add-iam-policy-binding database-url \
   --role=roles/secretmanager.secretAccessor >/dev/null
 
 gcloud run jobs deploy "$JOB" --source . --region "$REGION" \
-  --args="$ARGS" --set-secrets=DATABASE_URL=database-url:latest \
+  --set-env-vars="INGEST_CHAINS=$(echo $CHAINS)" --set-secrets=DATABASE_URL=database-url:latest \
   --memory 2Gi --cpu 1 --task-timeout 7200 --max-retries 0
 
 # Cloud Scheduler may not be offered in every region; fall back to Europe.
