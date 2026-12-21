@@ -548,6 +548,10 @@ CHAIN_TIMEOUT_MIN = int(os.environ.get("CHAIN_TIMEOUT_MIN", "30"))
 
 
 def _child(queue, scraper: str, dry_run: bool, from_dir, today: date) -> None:
+    import faulthandler
+
+    # If a chain takes long, print where it is every 5 minutes (to the job log).
+    faulthandler.dump_traceback_later(300, repeat=True, file=sys.stderr)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     notes = _WarningCollector()
     logging.getLogger().addHandler(notes)
