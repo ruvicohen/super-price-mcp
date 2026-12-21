@@ -544,6 +544,55 @@ class _WarningCollector(logging.Handler):
         return "\n".join(self.lines[-8:])[:2000] or None
 
 
+CHAIN_TIMEOUT_MIN = int(os.environ.get("CHAIN_TIMEOUT_MIN", "30"))
+
+
+def _child(queue, scraper: str, dry_run: bool, from_dir, today: date) -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    notes = _WarningCollector()
+    logging.getLogger().addHandler(notes)
+    try:
+        queue.put(("ok", ingest_one(scraper, dry_run, from_dir, today), notes.text()))
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        queue.put(("error", f"{type(exc).__name__}: {exc}", notes.text()))
+
+
+def _ingest_with_timeout(scraper: str, dry_run: bool, from_dir, today: date,
+                         notes: "_WarningCollector") -> dict:
+    """Run one chain in a child process, so a chain site that stalls is cut
+    off after CHAIN_TIMEOUT_MIN minutes instead of holding up the others."""
+    import multiprocessing
+    import queue as queue_mod
+
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    proc = ctx.Process(target=_child, args=(queue, scraper, dry_run, from_dir, today))
+    proc.start()
+    deadline = time.monotonic() + CHAIN_TIMEOUT_MIN * 60
+    result = None
+    while result is None:
+        try:
+            result = queue.get(timeout=5)
+        except queue_mod.Empty:
+            if not proc.is_alive():
+                break
+            if time.monotonic() > deadline:
+                proc.kill()
+                proc.join(10)
+                raise TimeoutError(f"{scraper}: stopped after {CHAIN_TIMEOUT_MIN} minutes "
+                                   "(the chain's site is too slow or stalled)")
+    proc.join(30)
+    if result is None:
+        raise RuntimeError(f"{scraper}: the download process died (exit code {proc.exitcode})")
+    kind, payload, child_notes = result
+    if child_notes:
+        notes.lines.extend(child_notes.splitlines())
+    if kind == "error":
+        raise RuntimeError(payload)
+    return payload
+
+
 def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
     today = datetime.now(TZ).date()
     if not dry_run:
@@ -564,7 +613,7 @@ def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
         notes = _WarningCollector()
         logging.getLogger().addHandler(notes)
         try:
-            summary = ingest_one(scraper, dry_run, from_dir, today)
+            summary = _ingest_with_timeout(scraper, dry_run, from_dir, today, notes)
             status = "ok" if summary["store_files"] else "empty"
             if status == "empty":
                 failures += 1

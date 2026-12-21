@@ -61,8 +61,8 @@ gcloud secrets add-iam-policy-binding database-url \
   --role=roles/secretmanager.secretAccessor >/dev/null
 
 gcloud run jobs deploy "$JOB" --source . --region "$REGION" \
-  --set-env-vars="INGEST_CHAINS=$(echo $CHAINS)" --set-secrets=DATABASE_URL=database-url:latest \
-  --memory 2Gi --cpu 1 --task-timeout 7200 --max-retries 0
+  --set-env-vars="^@^INGEST_CHAINS=$(echo $CHAINS)@CHAIN_TIMEOUT_MIN=20" --set-secrets=DATABASE_URL=database-url:latest \
+  --memory 2Gi --cpu 1 --task-timeout 14400 --max-retries 0
 
 # Cloud Scheduler may not be offered in every region; fall back to Europe.
 SCHED_REGION=$REGION
