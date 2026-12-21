@@ -20,5 +20,7 @@ for HOST, user in [(h, u) for h in HOSTS for u in USERS]:
         price = [n for n in names if n.startswith("PriceFull")]
         print(f"{HOST[:9]} {user:12} files={len(names):5} pricefull={len(price):4} "
               f"newest={max(names, key=lambda n: n.split('-')[-1]) if names else '-'}")
+        stores = sorted(n for n in names if n.lower().startswith("store"))
+        print("    stores files:", len(stores), stores[-4:])
     except Exception as exc:  # noqa: BLE001
         print(f"{HOST[:9]} {user:12} FAILED {type(exc).__name__}: {exc}")
