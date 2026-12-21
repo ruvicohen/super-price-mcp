@@ -260,6 +260,17 @@ def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, store
     return len(stores)
 
 
+def _known_chain_id(conn, scraper: str) -> str | None:
+    if conn is None:
+        return None
+    with conn.cursor() as cur:
+        cur.execute("""SELECT chain_id FROM chains WHERE scraper = %s
+                       ORDER BY (SELECT count(*) FROM products p WHERE p.chain_id = chains.chain_id)
+                       DESC LIMIT 1""", (scraper,))
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
 def ensure_chain(conn, chain_id: str, scraper: str) -> None:
     with conn.cursor() as cur:
         cur.execute(
@@ -483,9 +494,10 @@ def ingest_chain(conn, scraper: str, folder: Path, today: date) -> dict:
         return summary
 
     file_chain, products, stores_seen = pack_chain(price_files)
-    # Prices decide the chain id: a chain with two ids (Victory) may publish
-    # its store list under the other one.
-    chain_id = file_chain or chain_id
+    # A chain can publish under two ids (Victory's stores under one, prices
+    # under the other; City Market Kiryat Gat the other way round). Keep the
+    # id this chain already has in the database, else the prices' id.
+    chain_id = _known_chain_id(conn, scraper) or file_chain or chain_id
     if chain_id and conn is not None and store_rows:
         load_stores(conn, scraper, chain_id, chain_name, store_rows, keep_existing=seeded)
     if not chain_id:

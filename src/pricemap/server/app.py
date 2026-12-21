@@ -515,7 +515,7 @@ def compare_basket(
     wrote, otherwise the size most stores carry (shown as `size` in
     `line_sizes`, ml or grams). Products within -25%/+30% of it count; a store
     that has the product only in other sizes is missing that line. Products
-    whose size is unknown count too, after the ones of the right size.
+    whose size is unknown (size null) count too: check their names.
 
     For every store it then takes, for each line, the cheapest product among
     those that fit best: names that START with the line's first word ("שמן
@@ -580,7 +580,7 @@ def compare_basket(
                 FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
             sized AS (
                 SELECT f.*, t.size AS target_size,
-                       CASE WHEN t.size IS NULL OR f.size IS NULL THEN 1
+                       CASE WHEN t.size IS NULL OR f.size IS NULL THEN 0
                             WHEN f.size BETWEEN t.size * 0.75 AND t.size * 1.3 THEN 0
                             ELSE 2 END AS size_class
                 FROM fitting f JOIN target t USING (idx)),
