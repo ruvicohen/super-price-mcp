@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Seed store list: Osher Ad Stores file of 2026-06-01 (public price-transparency file). Used only when the chain publishes no Stores file. -->
+<Root><ChainId>7290103152017</ChainId><ChainName>אושר עד</ChainName><Stores>
+<Store><StoreId>1</StoreId><StoreName>מגדל העמק</StoreName><Address>האיצטדיון 11</Address><City>874</City></Store>
+<Store><StoreId>3</StoreId><StoreName>גבעת שאול</StoreName><Address>בית הדפוס 29</Address><City>3000</City></Store>
+<Store><StoreId>5</StoreId><StoreName>קרית ביאליק</StoreName><Address>הנס מולר 6, צור שלום</Address><City>9500</City></Store>
+<Store><StoreId>6</StoreId><StoreName>כנות</StoreName><Address>אדום 24 פארק התעשיות כנות</Address><City>2006</City></Store>
+<Store><StoreId>9</StoreId><StoreName>אשדוד</StoreName><Address>בעלי המלאכה 4</Address><City>70</City></Store>
+<Store><StoreId>10</StoreId><StoreName>פתח תקווה - סגולה</StoreName><Address>בן ציון גליס 30</Address><City>7900</City></Store>
+<Store><StoreId>11</StoreId><StoreName>בני ברק</StoreName><Address>הקישון 11</Address><City>6100</City></Store>
+<Store><StoreId>13</StoreId><StoreName>באר שבע</StoreName><Address>הקוצר 15 אזור תעשיה עמק שרה</Address><City>9000</City></Store>
+<Store><StoreId>14</StoreId><StoreName>חדרה</StoreName><Address>המסגר 22 אזה"ת הצפוני</Address><City>6500</City></Store>
+<Store><StoreId>16</StoreId><StoreName>בית שמש - גליל</StoreName><Address>מורדי הגיטאות 6</Address><City>2610</City></Store>
+<Store><StoreId>18</StoreId><StoreName>ביתר עילית</StoreName><Address>בניין דוד 5</Address><City>3780</City></Store>
+<Store><StoreId>19</StoreId><StoreName>עפולה</StoreName><Address>חיים לסקוב</Address><City>7700</City></Store>
+<Store><StoreId>20</StoreId><StoreName>לוד</StoreName><Address>בת שבע 1 מתחם טלרד</Address><City>7000</City></Store>
+<Store><StoreId>22</StoreId><StoreName>אשקלון בת הדר</StoreName><Address>בת הדר</Address><City>7100</City></Store>
+<Store><StoreId>23</StoreId><StoreName>נתניה</StoreName><Address>שדרות תום לנטוס</Address><City>7400</City></Store>
+<Store><StoreId>24</StoreId><StoreName>תל אביב</StoreName><Address>קרמינצקי 3</Address><City>5000</City></Store>
+<Store><StoreId>25</StoreId><StoreName>ראשון לציון</StoreName><Address>אצל 26</Address><City>8300</City></Store>
+<Store><StoreId>26</StoreId><StoreName>תלפיות</StoreName><Address>פייר קניג 26 קניון הדר</Address><City>3000</City></Store>
+<Store><StoreId>28</StoreId><StoreName>שמגר</StoreName><Address>שמגר 16</Address><City></City></Store>
+<Store><StoreId>29</StoreId><StoreName>קרית ים</StoreName><Address>גולדה מאיר 2</Address><City>9600</City></Store>
+<Store><StoreId>30</StoreId><StoreName>חיפה</StoreName><Address>דרך בר יהודה 31</Address><City>4000</City></Store>
+<Store><StoreId>31</StoreId><StoreName>כפר סבא</StoreName><Address>דרך הים 9</Address><City>6900</City></Store>
+<Store><StoreId>32</StoreId><StoreName>קרית אונו</StoreName><Address>שמירה אימבר גדיש 9</Address><City>2620</City></Store>
+</Stores></Root>

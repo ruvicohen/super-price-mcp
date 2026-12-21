@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Seed store list: Rami Levy Stores file of 2025-08-21 (public price-transparency file). Used only when the chain publishes no Stores file. -->
+<Root><ChainId>7290058140886</ChainId><ChainName>רמי לוי</ChainName><Stores>
+<Store><StoreId>1</StoreId><StoreName>תלפיות</StoreName><Address>האומן,15</Address><City>3000</City></Store>
+<Store><StoreId>2</StoreId><StoreName>בזק מחסני מזון</StoreName><Address>יד חרוצים 18</Address><City>3000</City></Store>
+<Store><StoreId>3</StoreId><StoreName>רמות</StoreName><Address>90 דרך החורש</Address><City>3000</City></Store>
+<Store><StoreId>5</StoreId><StoreName>רב מכר</StoreName><Address>הפרסה 3</Address><City>3000</City></Store>
+<Store><StoreId>6</StoreId><StoreName>מישור אדומים</StoreName><Address>איתם 1</Address><City>3616</City></Store>
+<Store><StoreId>7</StoreId><StoreName>מבשרת</StoreName><Address>שדרות החוצבים 10</Address><City>1015</City></Store>
+<Store><StoreId>8</StoreId><StoreName>שער בנימין</StoreName><Address>מרכז מסחרי מטה בנמין</Address><City>0</City></Store>
+<Store><StoreId>9</StoreId><StoreName>קסיטנה</StoreName><Address>א.ת באר טוביה</Address><City>1034</City></Store>
+<Store><StoreId>10</StoreId><StoreName>מודיעין חדש</StoreName><Address>א.ת שילת</Address><City>1165</City></Store>
+<Store><StoreId>11</StoreId><StoreName>עפולה</StoreName><Address>יהושוע  חנקין 14</Address><City>7700</City></Store>
+<Store><StoreId>12</StoreId><StoreName>ביתר עלית</StoreName><Address>החוזה מלובלין 2</Address><City>3780</City></Store>
+<Store><StoreId>13</StoreId><StoreName>גבעת שאול</StoreName><Address>בית הדפוס 13</Address><City>3000</City></Store>
+<Store><StoreId>14</StoreId><StoreName>טבריה</StoreName><Address>המברג 1</Address><City>6700</City></Store>
+<Store><StoreId>15</StoreId><StoreName>נשר</StoreName><Address>דרך השלום 13</Address><City>2500</City></Store>
+<Store><StoreId>16</StoreId><StoreName>רמת גן  איילון</StoreName><Address>מבצע קדש 68</Address><City>6100</City></Store>
+<Store><StoreId>17</StoreId><StoreName>ראש העין</StoreName><Address>הזית 10</Address><City>2640</City></Store>
+<Store><StoreId>19</StoreId><StoreName>אדמרליטי</StoreName><Address>חלוצי התעשיה 73</Address><City>4000</City></Store>
+<Store><StoreId>20</StoreId><StoreName>זכרון יעקב</StoreName><Address>קניון זכרון הנשיא 35</Address><City>9300</City></Store>
+<Store><StoreId>22</StoreId><StoreName>כנפי נשרים</StoreName><Address>כנפי נשרים 26</Address><City>3000</City></Store>
+<Store><StoreId>23</StoreId><StoreName>גוש עציון</StoreName><Address>צומת גוש עציון</Address><City>0</City></Store>
+<Store><StoreId>24</StoreId><StoreName>נתניה</StoreName><Address>המחקר 3</Address><City>7400</City></Store>
+<Store><StoreId>25</StoreId><StoreName>מודעין ישפרו</StoreName><Address>החרט 1 מרכז עינב ישפרו</Address><City>1200</City></Store>
+<Store><StoreId>26</StoreId><StoreName>אשדוד</StoreName><Address>היהלומים 8</Address><City>70</City></Store>
+<Store><StoreId>27</StoreId><StoreName>באר שבע</StoreName><Address>הע"ל 7 עמק שרה</Address><City>9000</City></Store>
+<Store><StoreId>28</StoreId><StoreName>עכו</StoreName><Address>בוליטמור 2 עין המפרץ</Address><City>7600</City></Store>
+<Store><StoreId>29</StoreId><StoreName>פרדס חנה ביג</StoreName><Address>תדהר 1</Address><City>7800</City></Store>
+<Store><StoreId>30</StoreId><StoreName>קדימה</StoreName><Address>הזרם 2</Address><City>195</City></Store>
+<Store><StoreId>31</StoreId><StoreName>נתיבות</StoreName><Address>צומת בית הגדי</Address><City>246</City></Store>
+<Store><StoreId>32</StoreId><StoreName>נהריה</StoreName><Address>היוצרים א.ת צפוני</Address><City>9100</City></Store>
+<Store><StoreId>33</StoreId><StoreName>כפר סבא</StoreName><Address>גלגלי פלדה 2</Address><City>6900</City></Store>
+<Store><StoreId>34</StoreId><StoreName>פתח תקווה</StoreName><Address>הסיבים 37</Address><City>7900</City></Store>
+<Store><StoreId>35</StoreId><StoreName>אשקלון</StoreName><Address>המתכנן 8</Address><City>0</City></Store>
+<Store><StoreId>36</StoreId><StoreName>כרמיאל</StoreName><Address>היוצרים 7</Address><City>1139</City></Store>
+<Store><StoreId>37</StoreId><StoreName>נתניה חדש</StoreName><Address>האורזים 8</Address><City>7400</City></Store>
+<Store><StoreId>38</StoreId><StoreName>קרית שמונה</StoreName><Address>איזור תעשיה צפוני קרית שמונה</Address><City>2800</City></Store>
+<Store><StoreId>39</StoreId><StoreName>מרלוג אינטרנט</StoreName><Address>https://www.rami-levy.co.il/he</Address><City>6100</City></Store>
+<Store><StoreId>40</StoreId><StoreName>יבנה</StoreName><Address>הקישון 9 קניון G</Address><City>2660</City></Store>
+<Store><StoreId>41</StoreId><StoreName>רחובות</StoreName><Address>מוטי קינד 1</Address><City>8400</City></Store>
+<Store><StoreId>42</StoreId><StoreName>לוד</StoreName><Address>שד הציונות 1</Address><City>7000</City></Store>
+<Store><StoreId>43</StoreId><StoreName>ראשון לציון</StoreName><Address>שד משה דיין מתחם סינימה</Address><City>8300</City></Store>
+<Store><StoreId>44</StoreId><StoreName>חדרה</StoreName><Address>השלום 1</Address><City>6500</City></Store>
+<Store><StoreId>45</StoreId><StoreName>בת ים</StoreName><Address>העמל 20</Address><City>6200</City></Store>
+<Store><StoreId>46</StoreId><StoreName>רעננה</StoreName><Address>החרושת 12</Address><City>8700</City></Store>
+<Store><StoreId>48</StoreId><StoreName>עטרות</StoreName><Address>קניון עטרות</Address><City>3000</City></Store>
+<Store><StoreId>49</StoreId><StoreName>בית שמש</StoreName><Address>יגאל אלון 4</Address><City>2610</City></Store>
+<Store><StoreId>50</StoreId><StoreName>חולון</StoreName><Address>תמנע 6</Address><City>6600</City></Store>
+<Store><StoreId>53</StoreId><StoreName>אריאל</StoreName><Address>הבנאי 6</Address><City>3570</City></Store>
+<Store><StoreId>54</StoreId><StoreName>קרית גת</StoreName><Address>דרך הדרום 3 מרכז ביג</Address><City>2630</City></Store>
+<Store><StoreId>55</StoreId><StoreName>רמת החייל</StoreName><Address>דבורה הנביאה 127</Address><City>5000</City></Store>
+<Store><StoreId>56</StoreId><StoreName>אשקלון צפון</StoreName><Address>צהל 99</Address><City>7100</City></Store>
+<Store><StoreId>57</StoreId><StoreName>עזריאלי חיפה</StoreName><Address>משה פלימן 4</Address><City>4000</City></Store>
+<Store><StoreId>58</StoreId><StoreName>חדרה ויוה</StoreName><Address>תרנ"א 20</Address><City>6500</City></Store>
+<Store><StoreId>59</StoreId><StoreName>רמלה</StoreName><Address>שדרות הרצל 91</Address><City>8500</City></Store>
+<Store><StoreId>61</StoreId><StoreName>כרמי גת</StoreName><Address>כרמי גת</Address><City>2630</City></Store>
+<Store><StoreId>62</StoreId><StoreName>צק פוסט</StoreName><Address>בר יהודה ישראל 111</Address><City>4000</City></Store>
+<Store><StoreId>63</StoreId><StoreName>ביג באר שבע החדש</StoreName><Address>דרך חברון 21</Address><City>9000</City></Store>
+<Store><StoreId>64</StoreId><StoreName>אור עקיבא</StoreName><Address>הכרמל 1</Address><City>4000</City></Store>
+<Store><StoreId>66</StoreId><StoreName>מגדל העמק</StoreName><Address>כפר החורש</Address><City>874</City></Store>
+<Store><StoreId>69</StoreId><StoreName>אופקים</StoreName><Address>מנחם בגין 2</Address><City>31</City></Store>
+<Store><StoreId>70</StoreId><StoreName>שדרות</StoreName><Address>המשעול הל"ה 4</Address><City>1031</City></Store>
+<Store><StoreId>71</StoreId><StoreName>רמת בית שמש</StoreName><Address>שדרות נהר הירקון 38</Address><City>2610</City></Store>
+<Store><StoreId>203</StoreId><StoreName>אילת</StoreName><Address>הזגג 11</Address><City>2600</City></Store>
+<Store><StoreId>700</StoreId><StoreName>בית הפירות פסגת זאב</StoreName><Address>שדרות משה דיין 32</Address><City>3000</City></Store>
+<Store><StoreId>703</StoreId><StoreName>בית הפירות פת</StoreName><Address>שדרות דב יוסף</Address><City>3000</City></Store>
+<Store><StoreId>704</StoreId><StoreName>בית הפירות בית שמש</StoreName><Address>מרכז מסחרי נוימן</Address><City>2610</City></Store>
+<Store><StoreId>705</StoreId><StoreName>בית הפירות קריית יוב</StoreName><Address>1 אורוגוואי</Address><City>3000</City></Store>
+<Store><StoreId>706</StoreId><StoreName>ב.הפירות ארמון הנציב</StoreName><Address>עולי הגרדום 1</Address><City>3000</City></Store>
+</Stores></Root>

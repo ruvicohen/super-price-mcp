@@ -114,3 +114,15 @@ def test_tools(loaded):
 
     status = app.data_status()
     assert status["totals"]["store_prices"] == 4 and status["totals"]["chains"] == 2
+
+
+def test_seed_stores_when_chain_publishes_none(tmp_path):
+    import shutil
+
+    from pricemap.ingest.run import ingest_chain
+
+    for f in (FIX / "RamiLevy").iterdir():
+        if not f.name.startswith("Stores"):
+            shutil.copy(f, tmp_path / f.name)
+    summary = ingest_chain(None, "RAMI_LEVY", tmp_path, date.today())
+    assert summary["stores"] > 60  # the saved list of Rami Levy stores

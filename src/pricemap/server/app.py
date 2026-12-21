@@ -124,7 +124,22 @@ def data_status() -> dict:
                   (SELECT max(seen_on) FROM products) AS latest_price_date,
                   pg_size_pretty(pg_database_size(current_database())) AS database_size"""
     )[0]
-    return {"totals": totals, "last_runs": runs}
+    # Stores that have prices but no city are invisible to city searches.
+    coverage = query(
+        """WITH priced AS (
+               SELECT DISTINCT p.chain_id, sid FROM products p, unnest(p.store_ids) sid)
+           SELECT c.scraper AS chain, count(*) AS stores_with_prices,
+                  count(s.city) FILTER (WHERE s.city NOT IN ('unknown', 'לא רשום'))
+                      AS stores_with_city
+           FROM priced pr JOIN chains c USING (chain_id)
+           LEFT JOIN stores s ON s.chain_id = pr.chain_id AND s.store_id = pr.sid
+           GROUP BY c.scraper ORDER BY c.scraper"""
+    )
+    missing = [r for r in coverage if r["stores_with_city"] < r["stores_with_prices"]]
+    return {"totals": totals, "last_runs": runs,
+            "stores_without_city": missing,
+            "note": "Stores listed in stores_without_city have prices but no known city, "
+                    "so city searches skip them; search by chain instead."}
 
 
 @mcp.tool()

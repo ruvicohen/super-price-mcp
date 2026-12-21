@@ -19,6 +19,7 @@ import array
 import csv
 import logging
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -74,22 +75,31 @@ def load_config(path: Path) -> list[str]:
 # --------------------------------------------------------------------------- download
 
 
-def download(scraper: str, target: Path, day: date) -> Path:
+def download(scraper: str, target: Path, day: date, stores_only_days: int = 0) -> Path:
     """Download the chain's Stores, PriceFull and PromoFull files of ``day`` into ``target``.
 
     Chain sites list months of old files, so only the given day's files are taken.
+    With ``stores_only_days`` only Stores files are taken, of that many days up
+    to ``day`` (some chains publish their store list only now and then).
     """
     from il_supermarket_scarper import FileTypesFilters, ScarpingTask
     from il_supermarket_scarper.utils import DumpFolderNames
 
-    task = ScarpingTask(
-        enabled_scrapers=[scraper],
-        files_types=[
+    if stores_only_days:
+        types = [FileTypesFilters.STORE_FILE.name]
+        days = "|".join(f"{day - timedelta(days=i):%Y%m%d}" for i in range(stores_only_days))
+        regex = rf"-({days})"
+    else:
+        types = [
             FileTypesFilters.STORE_FILE.name,
             FileTypesFilters.PRICE_FULL_FILE.name,
             FileTypesFilters.PROMO_FULL_FILE.name,
-        ],
-        file_name_regex=rf"-{day:%Y%m%d}",
+        ]
+        regex = rf"-{day:%Y%m%d}"
+    task = ScarpingTask(
+        enabled_scrapers=[scraper],
+        files_types=types,
+        file_name_regex=regex,
         multiprocessing=1,
         output_configuration={"output_mode": "disk", "base_storage_path": str(target)},
         status_configuration={"database_type": "json", "base_path": str(target / "status")},
@@ -212,7 +222,23 @@ def _price(agorot_value: int) -> Decimal:
 # --------------------------------------------------------------------------- load
 
 
-def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, stores) -> int:
+SEED_STORES = Path(__file__).with_name("seed_stores")
+
+
+def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, stores,
+                keep_existing: bool = False) -> int:
+    """Upsert the chain's stores. keep_existing (for the saved lists) only
+    fills stores, or fields, that are missing."""
+    on_conflict = (
+        """SET name = COALESCE(stores.name, EXCLUDED.name),
+               sub_chain = COALESCE(stores.sub_chain, EXCLUDED.sub_chain),
+               address = COALESCE(stores.address, EXCLUDED.address),
+               city = COALESCE(stores.city, EXCLUDED.city),
+               zip_code = COALESCE(stores.zip_code, EXCLUDED.zip_code)"""
+        if keep_existing else
+        """SET name = EXCLUDED.name, sub_chain = EXCLUDED.sub_chain,
+               address = EXCLUDED.address, city = EXCLUDED.city,
+               zip_code = EXCLUDED.zip_code, updated_at = now()""")
     with conn.cursor() as cur:
         cur.execute(
             """INSERT INTO chains (chain_id, name, scraper, updated_at)
@@ -225,10 +251,7 @@ def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, store
         cur.executemany(
             """INSERT INTO stores (chain_id, store_id, name, sub_chain, address, city, zip_code, updated_at)
                VALUES (%s, %s, %s, %s, %s, %s, %s, now())
-               ON CONFLICT (chain_id, store_id) DO UPDATE
-               SET name = EXCLUDED.name, sub_chain = EXCLUDED.sub_chain,
-                   address = EXCLUDED.address, city = EXCLUDED.city,
-                   zip_code = EXCLUDED.zip_code, updated_at = now()""",
+               ON CONFLICT (chain_id, store_id) DO UPDATE """ + on_conflict,
             [
                 (chain_id, s.store_id, s.name, s.sub_chain, s.address, city_name(s.city), s.zip_code)
                 for s in stores
@@ -438,22 +461,33 @@ def ingest_chain(conn, scraper: str, folder: Path, today: date) -> dict:
     summary = {"chain": scraper, "stores": 0, "store_files": len(price_files),
                "products": 0, "prices": 0, "changes": 0}
 
-    chain_id = None
+    chain_id = chain_name = None
+    store_rows: list = []
+    seeded = False
     if stores_file is not None:
         chain_id, chain_name, store_rows = parse_stores_file(stores_file)
-        summary["stores"] = len(store_rows)
-        if chain_id and conn is not None:
-            load_stores(conn, scraper, chain_id, chain_name, store_rows)
+    elif (seed := SEED_STORES / f"{scraper}.xml").exists():
+        # The chain publishes no Stores file: use the saved list (names and
+        # cities only fill stores that have none).
+        log.info("%s: no stores file, using the saved store list", scraper)
+        chain_id, chain_name, store_rows = parse_stores_file(seed)
+        seeded = True
     else:
         log.warning("%s: no stores file found", scraper)
+    summary["stores"] = len(store_rows)
 
     if not price_files:
-        if conn is not None:
+        if chain_id and conn is not None:
+            load_stores(conn, scraper, chain_id, chain_name, store_rows, keep_existing=seeded)
             conn.commit()
         return summary
 
     file_chain, products, stores_seen = pack_chain(price_files)
-    chain_id = chain_id or file_chain
+    # Prices decide the chain id: a chain with two ids (Victory) may publish
+    # its store list under the other one.
+    chain_id = file_chain or chain_id
+    if chain_id and conn is not None and store_rows:
+        load_stores(conn, scraper, chain_id, chain_name, store_rows, keep_existing=seeded)
     if not chain_id:
         raise RuntimeError("no chain id in the chain's files")
     _, promo_files = pick_latest(folder, "promofull")
@@ -511,6 +545,8 @@ def ingest_one(scraper: str, dry_run: bool, from_dir: Path | None, today: date) 
             if not price_files and day == today:
                 log.info("%s: no files for %s yet, trying the day before", scraper, day)
                 continue
+            if pick_latest(folder)[0] is None:
+                folder = _look_back_for_stores(scraper, Path(tmp), day, folder)
             conn = None if dry_run else _connect()
             try:
                 summary = ingest_chain(conn, scraper, folder, today)
@@ -520,6 +556,25 @@ def ingest_one(scraper: str, dry_run: bool, from_dir: Path | None, today: date) 
             summary["files_date"] = day.isoformat()
             return summary
     raise AssertionError("unreachable")
+
+
+STORES_LOOK_BACK_DAYS = int(os.environ.get("STORES_LOOK_BACK_DAYS", "30"))
+
+
+def _look_back_for_stores(scraper: str, tmp: Path, day: date, folder: Path) -> Path:
+    """No Stores file today: take the newest one of the last days, so that the
+    stores keep their names and cities (some chains publish it rarely)."""
+    log.info("%s: no stores file today, looking back %d days", scraper, STORES_LOOK_BACK_DAYS)
+    try:
+        found = download(scraper, tmp / "stores", day, stores_only_days=STORES_LOOK_BACK_DAYS)
+    except Exception as exc:  # noqa: BLE001 - the prices matter more than the store list
+        log.info("%s: looking back for a stores file failed: %s", scraper, exc)
+        return folder
+    stores_file = pick_latest(found)[0]
+    if stores_file is not None:
+        log.info("%s: using older stores file %s", scraper, stores_file.name)
+        shutil.copy(stores_file, folder / stores_file.name)
+    return folder
 
 
 class _WarningCollector(logging.Handler):
