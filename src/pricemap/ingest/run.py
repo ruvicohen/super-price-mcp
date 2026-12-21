@@ -419,16 +419,13 @@ def set_promo_discounts(cur, chain_id: str) -> None:
            UPDATE promotions pr SET regular_price = med.price,
                   percent_off = CASE
                       WHEN pr.discounted_price IS NULL OR med.price <= 0 THEN NULL
-                      ELSE round(100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
+                      WHEN 100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
+                                  / med.price) BETWEEN 0.05 AND 90
+                      THEN round(100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
                                         / med.price), 1) END
            FROM med
            WHERE pr.chain_id = %(chain)s AND med.item_code = pr.item_codes[1]""",
         {"chain": chain_id},
-    )
-    cur.execute(
-        """UPDATE promotions SET percent_off = NULL
-           WHERE chain_id = %s AND (percent_off <= 0 OR percent_off > 90)""",
-        (chain_id,),
     )
 
 
