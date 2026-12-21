@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from collections import defaultdict, deque
@@ -40,6 +41,8 @@ is still missing try the brand, English spelling or a shorter word before
 saying it isn't sold. When you find a product under another name, call
 add_alias so the next search finds it. search_products finds item codes by
 exact words.
+For "where is my basket cheapest" use compare_basket (one call with all the
+lines); never add up prices of stores that are missing items yourself.
 Then get_prices (every store), compare_chains (per chain) or
 get_price_history. get_promotions lists today's promotions (sort_by="discount"
 for the biggest real discounts); get_price_drops lists recent shelf price cuts.
@@ -213,6 +216,15 @@ def _aliases(words: list[str]) -> dict[str, list[str]]:
     return found
 
 
+def _excludes(query_text: str) -> tuple[str, list[str]]:
+    """Split off words starting with "-" ("שמן -שמנת"): names containing them
+    are left out."""
+    keep, drop = [], []
+    for word in query_text.split():
+        (drop if word.startswith("-") and len(word) > 1 else keep).append(word)
+    return " ".join(keep), [w[1:] for w in drop]
+
+
 def _expand(query_text: str) -> list[list[list[str]]]:
     """Search groups. "|" separates alternatives (a row may match any group);
     in a group every word must match, and a word matches itself or any of its
@@ -239,7 +251,8 @@ def _like(text: str) -> str:
 
 
 def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
-               name: str = "m", fuzzy: bool = False) -> str:
+               name: str = "m", fuzzy: bool = False, code_col: str | None = None,
+               excludes: list[str] | None = None) -> str:
     """SQL condition for the search groups, with its values added to params.
     Built as plain ORs/ANDs of ILIKE so Postgres can use the trigram index.
     fuzzy=True matches similar spellings instead (pg_trgm word similarity) on
@@ -251,7 +264,10 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
             parts = []
             for ai, alt in enumerate(alts[:1] if fuzzy else alts):
                 key = f"{name}_{gi}_{wi}_{ai}"
-                if fuzzy:
+                if code_col and alt.isdigit() and len(alt) >= 7:
+                    params[key] = alt.lstrip("0")
+                    parts.append(f"{code_col} = %({key})s")
+                elif fuzzy:
                     params[key] = alt
                     parts.append(f"%({key})s <%% {columns[0]}")
                 else:
@@ -259,12 +275,18 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
                     parts += [f"{col} ILIKE %({key})s" for col in columns]
             ands.append("(" + " OR ".join(parts) + ")")
         ors.append("(" + " AND ".join(ands) + ")")
-    return "(" + " OR ".join(ors) + ")" if ors else "false"
+    cond = "(" + " OR ".join(ors) + ")" if ors else "false"
+    for ei, word in enumerate(excludes or []):
+        key = f"{name}_x{ei}"
+        params[key] = _like(word)
+        cond += f" AND NOT ({columns[0]} ILIKE %({key})s)"
+    return cond
 
 
-def _find_rows(groups, city, chain, store_ids, limit, fuzzy):
+def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
     params = {"chain": chain, "city": city, "store_ids": store_ids, "limit": limit}
-    match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, fuzzy=fuzzy)
+    match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, fuzzy=fuzzy,
+                       code_col="p.item_code", excludes=excludes)
     if not (city or store_ids):
         return query(
             f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
@@ -307,7 +329,9 @@ def find_products(
     (all words must match). Each word also matches its saved aliases (e.g.
     "אקסל" also finds "XL"); `searched` shows what was actually looked for.
     Separate alternatives with "|" to search them all at once, e.g.
-    "אקסל | XL | משקה אנרגיה" or "שמן קנולה | שמן חמניות". If nothing matches
+    "אקסל | XL | משקה אנרגיה" or "שמן קנולה | שמן חמניות". A word starting
+    with "-" leaves out names containing it ("שמן -שמנת"); a barcode matches
+    that item code. If nothing matches
     exactly, similar spellings are tried (match="fuzzy"). No meaning-based
     matching, no ranking by relevance.
 
@@ -324,16 +348,17 @@ def find_products(
     chain with them). One row per chain and product: lowest and highest price
     in the area (or everywhere), number of stores and the cheapest store.
     Cheapest first, up to `limit` rows. Then use get_prices for every store."""
-    groups = _expand(query_text)
+    text, excludes = _excludes(query_text)
+    groups = _expand(text)
     searched = [" ".join("/".join(alts) for alts in g) for g in groups]
     if not groups:
         return {"searched": [], "match": "none", "results": [],
                 "hint": "Empty query: give one short base word, e.g. \"טונה\"."}
     limit = _limit(limit)
-    rows = _find_rows(groups, city, chain, store_ids, limit, fuzzy=False)
+    rows = _find_rows(groups, city, chain, store_ids, limit, False, excludes)
     mode = "exact"
     if not rows:
-        rows = _find_rows(groups, city, chain, store_ids, limit, fuzzy=True)
+        rows = _find_rows(groups, city, chain, store_ids, limit, True, excludes)
         mode = "fuzzy" if rows else "none"
     where = " in this area" if (city or store_ids or chain) else ""
     if mode == "none":
@@ -403,6 +428,131 @@ def remove_alias(word: str, alias: str) -> dict:
         {"w": word.strip(), "a": alias.strip()}, write=True,
     )
     return {"removed": len(rows)}
+
+
+BASKET_QTY = re.compile(r"^\s*(\d{1,2})\s*[*xX×]\s*")
+
+
+@mcp.tool()
+def compare_basket(
+    items: list[str],
+    city: str | None = None,
+    chain: str | None = None,
+    store_ids: list[int] | None = None,
+    max_stores: int = 10,
+) -> dict:
+    """Compare a shopping basket between stores. Use this, not sums you add up
+    yourself, for "where is my basket cheapest".
+
+    items: one entry per basket line, written like a find_products search:
+    short words, "|" between other names, "-word" to leave names out,
+    or a barcode. Prefix "2*" for a quantity. Example:
+    ["2*חלב 3%", "נייר מגבת | מגבת רב שימושית | מגבות נייר", "שמן קנולה | שמן -שמנת",
+     "מיונז", "7290000433103"]. Give city, chain or store_ids (required).
+
+    For every store in the area it takes the CHEAPEST product matching each
+    line. Stores are ranked by total ONLY among stores that have every line
+    (`full_baskets`); stores missing lines are listed apart in
+    `partial_baskets` with what is missing, and never ranked against full ones.
+    `cheapest_per_line` shows the lowest price of each line anywhere in the area.
+
+    The cheapest match can be the wrong product or size (e.g. a small pack, or
+    "שמנת" for "שמן"): check item_name and quantity in `lines`, and if a line
+    picks the wrong thing, call again with more words, "-word" or a barcode.
+    Lines in `not_found` matched nothing in the area: search them with
+    find_products using other names. Shelf prices, without promotions."""
+    if not (city or chain or store_ids):
+        raise ValueError("Give a city, chain or store_ids for the basket comparison.")
+    if not items:
+        raise ValueError("items is empty")
+    if len(items) > 40:
+        raise ValueError("At most 40 basket lines")
+    params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
+    lines, selects = [], []
+    for i, raw in enumerate(items):
+        m = BASKET_QTY.match(raw)
+        qty = int(m.group(1)) if m else 1
+        text, excludes = _excludes(raw[m.end():] if m else raw)
+        groups = _expand(text)
+        lines.append({"item": raw, "qty": max(qty, 1)})
+        if not groups:
+            continue
+        match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, f"b{i}",
+                           code_col="p.item_code", excludes=excludes)
+        selects.append(
+            f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
+                       p.unit_qty, x.store_id, x.agorot
+                FROM products p JOIN area_chain ac USING (chain_id)
+                CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
+                WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND {match}""")
+    if not selects:
+        raise ValueError("No search words in items")
+    rows = query(
+        f"""WITH area AS (
+                SELECT s.chain_id, s.store_id FROM stores s JOIN chains c USING (chain_id)
+                WHERE {CHAIN_FILTER} AND {CITY_FILTER}
+                  AND (%(store_ids)s::int[] IS NULL OR s.store_id = ANY(%(store_ids)s))),
+            area_chain AS (SELECT chain_id, array_agg(store_id) AS ids FROM area GROUP BY chain_id),
+            cand AS ({" UNION ALL ".join(selects)}),
+            best AS (
+                SELECT DISTINCT ON (idx, chain_id, store_id) *
+                FROM cand ORDER BY idx, chain_id, store_id, agorot, item_name)
+            SELECT b.*, c.name AS chain_name, s.name AS store_name, s.city, s.address
+            FROM best b JOIN chains c USING (chain_id)
+            LEFT JOIN stores s ON s.chain_id = b.chain_id AND s.store_id = b.store_id""",
+        params,
+    )
+    n = len(lines)
+    stores: dict = {}
+    for r in rows:
+        key = (r["chain_id"], r["store_id"])
+        st = stores.setdefault(key, {
+            "chain_name": r["chain_name"], "chain_id": r["chain_id"], "store_id": r["store_id"],
+            "store_name": r["store_name"], "city": r["city"], "address": r["address"],
+            "lines": {}})
+        q = lines[r["idx"]]["qty"]
+        st["lines"][r["idx"]] = {
+            "item": lines[r["idx"]]["item"], "qty": q, "price": r["agorot"] / 100,
+            "line_total": round(q * r["agorot"] / 100, 2), "item_name": r["item_name"],
+            "item_code": r["item_code"], "quantity": r["quantity"], "unit_qty": r["unit_qty"]}
+    full, partial = [], []
+    for st in stores.values():
+        found = st.pop("lines")
+        st["total"] = round(sum(l["line_total"] for l in found.values()), 2)
+        st["found"] = f"{len(found)}/{n}"
+        if len(found) == n:
+            st["lines"] = [found[i] for i in sorted(found)]
+            full.append(st)
+        else:
+            st["missing"] = [lines[i]["item"] for i in range(n) if i not in found]
+            st["total_of_found"] = st.pop("total")
+            st["_n"] = len(found)
+            partial.append(st)
+    full.sort(key=lambda st: st["total"])
+    partial.sort(key=lambda st: (-st["_n"], st["total_of_found"]))
+    for st in partial:
+        del st["_n"]
+    cheapest: dict = {}
+    for r in rows:
+        if r["idx"] not in cheapest or r["agorot"] < cheapest[r["idx"]]["agorot"]:
+            cheapest[r["idx"]] = r
+    per_line = [{"item": lines[i]["item"], "price": cheapest[i]["agorot"] / 100,
+                 "item_name": cheapest[i]["item_name"], "quantity": cheapest[i]["quantity"],
+                 "store": f'{cheapest[i]["chain_name"]} - {cheapest[i]["store_name"]}'}
+                for i in sorted(cheapest)]
+    not_found = [lines[i]["item"] for i in range(n) if i not in cheapest]
+    if not stores:
+        hint = "No store in this area matched any line. Check the city name with find_stores."
+    elif not full:
+        hint = ("No store has every line. partial_baskets shows which lines each store is "
+                "missing; search those lines with find_products and other names, or drop them.")
+    else:
+        hint = ("Ranked only stores that have every line. Check item_name/quantity of each "
+                "line: the cheapest match may be a different product or size.")
+    return {"lines": [l["item"] for l in lines], "stores_with_matches": len(stores),
+            "full_baskets_count": len(full), "hint": hint, "not_found": not_found,
+            "full_baskets": full[:max(1, min(int(max_stores), 30))],
+            "partial_baskets": partial[:5], "cheapest_per_line": per_line}
 
 
 @mcp.tool()

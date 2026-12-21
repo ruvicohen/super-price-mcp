@@ -83,6 +83,17 @@ def test_tools(loaded):
     assert app.remove_alias("ביסלי", "במבה")["removed"] == 2
     assert app.find_products("ביסלי")["results"] == []
 
+    basket = app.compare_basket(["2*חלב", "במבה | ביסלי", "אין-כזה"], chain="SHUFERSAL")
+    assert basket["not_found"] == ["אין-כזה"] and basket["full_baskets"] == []
+    assert basket["partial_baskets"][0]["missing"] == ["אין-כזה"]
+    assert basket["partial_baskets"][0]["total_of_found"] == 2 * 6.9 + 5.2
+    basket = app.compare_basket(["2*חלב", "במבה -שוקולד"], chain="SHUFERSAL")
+    assert len(basket["full_baskets"]) == 1
+    top = basket["full_baskets"][0]
+    assert top["lines"][0]["qty"] == 2 and top["total"] == round(sum(l["line_total"] for l in top["lines"]), 2)
+    assert app.compare_basket(["7290004131074"], chain="SHUFERSAL")["full_baskets"]
+    assert app.find_products("חלב -טרה")["results"] == []
+
     store = app.get_store_prices("SHUFERSAL", 1, "במבה")
     assert store[0]["price"] == 5.2 and len(store) == 1
 
