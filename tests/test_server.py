@@ -77,7 +77,7 @@ def test_tools(loaded):
     assert app.find_products("ביסלי")["match"] == "none"
     app.add_alias("ביסלי", "במבה")
     aliased = app.find_products("ביסלי")
-    assert aliased["searched"] == ["יסלי/במבה"]  # prefix-like ב dropped, aliases kept and aliased["results"]
+    assert aliased["searched"] == ["ביסלי/יסלי/במבה"]  # as typed, without prefix, alias and aliased["results"]
     assert app.find_products("הביסלי")["results"]  # alias of the word without its prefix
     assert app.get_promotions(query_text="ביסלי", include_coupons=True)
     assert app.remove_alias("ביסלי", "במבה")["removed"] == 2

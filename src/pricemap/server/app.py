@@ -242,21 +242,21 @@ def _excludes(query_text: str) -> tuple[str, list[str]]:
 
 def _expand(query_text: str) -> list[list[list[str]]]:
     """Search groups. "|" separates alternatives (a row may match any group);
-    in a group every word must match, and a word matches itself or any of its
-    saved aliases. Returns groups -> words -> alternatives."""
-    groups = [_search_terms(part) for part in query_text.split("|")]
-    groups = [g for g in groups if g]
-    raw = [w for part in query_text.split("|") for w in part.replace('"', " ").replace("'", " ").split()]
-    aliases = _aliases(raw + [w for g in groups for w in g])
+    in a group every word must match, and a word matches itself, itself
+    without a Hebrew prefix letter, or any of their saved aliases.
+    Returns groups -> words -> alternatives (the word as typed first)."""
+    parts = [part.replace('"', " ").replace("'", " ").split() for part in query_text.split("|")]
+    stripped = {w: _search_terms(w)[0] for part in parts for w in part}
+    aliases = _aliases(list(stripped) + list(stripped.values()))
     out = []
-    for g in groups:
+    for part in parts:
         words = []
-        for w in g:
-            alts = [w]
-            for key in (w.lower(), *(o.lower() for o in raw if o[1:].lower() == w.lower())):
+        for w in part:
+            alts = [w] + ([stripped[w]] if stripped[w] != w else [])
+            for key in {w.lower(), stripped[w].lower()}:
                 alts += [a for a in aliases.get(key, []) if a.lower() not in map(str.lower, alts)]
             words.append(alts)
-        if words not in out:
+        if words and words not in out:
             out.append(words)
     return out
 
