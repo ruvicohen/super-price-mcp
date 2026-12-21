@@ -522,6 +522,28 @@ def ingest_one(scraper: str, dry_run: bool, from_dir: Path | None, today: date) 
     raise AssertionError("unreachable")
 
 
+class _WarningCollector(logging.Handler):
+    """Keeps the warnings and errors logged while one chain runs (the scraper
+    library logs its download problems instead of raising), so that an empty
+    run says why in ingest_runs.error."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            line = f"{record.name}: {record.getMessage()}"
+        except Exception:  # noqa: BLE001
+            return
+        if len(self.lines) < 200:
+            self.lines.append(line[:300])
+
+    def text(self) -> str | None:
+        # The last lines say the most; keep it short.
+        return "\n".join(self.lines[-8:])[:2000] or None
+
+
 def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
     today = datetime.now(TZ).date()
     if not dry_run:
@@ -539,6 +561,8 @@ def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
                     "INSERT INTO ingest_runs (chain) VALUES (%s) RETURNING id", (scraper,)
                 ).fetchone()[0]
                 conn.commit()
+        notes = _WarningCollector()
+        logging.getLogger().addHandler(notes)
         try:
             summary = ingest_one(scraper, dry_run, from_dir, today)
             status = "ok" if summary["store_files"] else "empty"
@@ -548,7 +572,8 @@ def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
             if not dry_run:
                 with _connect() as conn:
                     _record(conn, run_id, status=status, stores_count=summary["store_files"],
-                            prices_count=summary["prices"], changes_count=summary["changes"])
+                            prices_count=summary["prices"], changes_count=summary["changes"],
+                            error=notes.text() if status == "empty" else None)
         except Exception as exc:  # keep going with the other chains
             failures += 1
             log.error("%s failed: %s", scraper, exc)
@@ -556,9 +581,12 @@ def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
             if not dry_run:
                 try:
                     with _connect() as conn:
-                        _record(conn, run_id, status="failed", error=str(exc)[:2000])
+                        _record(conn, run_id, status="failed",
+                                error=(str(exc) + "\n" + notes.text())[:2000])
                 except Exception:  # noqa: BLE001 - the failure is already logged
                     log.exception("could not record the failure of %s", scraper)
+        finally:
+            logging.getLogger().removeHandler(notes)
     log.info("done: %d of %d chains failed or empty", failures, len(chains))
     return failures
 
