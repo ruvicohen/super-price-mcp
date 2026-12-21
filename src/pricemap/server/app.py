@@ -30,11 +30,14 @@ from pricemap.db import connect, database_url, init_schema
 INSTRUCTIONS = """\
 Supermarket prices in Israel, from the files that chains must publish under the
 price transparency law, refreshed once a day. Prices are shelf prices in ILS
-without promotions. item_code is usually the product barcode. Use
-search_products to find item codes, then get_prices (every store),
-compare_chains (per chain) or get_price_history. get_promotions lists today's
-promotions; get_price_drops lists recent shelf price cuts. Every store of every chain is
-covered. Store ids are per chain. Product and store names are in Hebrew, so
+without promotions. item_code is usually the product barcode. To find
+products use find_products with one short base word (e.g. "טונה") plus the
+city/chain/store, and pick the relevant rows yourself; it returns every brand
+and variant with prices. search_products finds item codes by exact words.
+Then get_prices (every store), compare_chains (per chain) or
+get_price_history. get_promotions lists today's promotions (sort_by="discount"
+for the biggest real discounts); get_price_drops lists recent shelf price cuts.
+data_status shows which chains are loaded and when. Store ids are per chain. Product and store names are in Hebrew, so
 search in Hebrew."""
 
 mcp = MCPServer(name="super-price-map", instructions=INSTRUCTIONS, version="0.1.0")
@@ -170,6 +173,85 @@ def search_products(query_text: str, chain: str | None = None, limit: int = 20) 
             ORDER BY sum(p.stores_count) DESC, min(p.min_price)
             LIMIT %(limit)s""",
         {"chain": chain, "is_code": is_code, "code": query_text.strip(), "words": words,
+         "limit": _limit(limit)},
+    )
+
+
+HEBREW_PREFIXES = "הובלמשכ"
+
+
+def _search_terms(query_text: str) -> list[str]:
+    """Words to look for. A leading Hebrew prefix letter (ה ו ב ל מ ש כ) is
+    dropped from words of 4+ letters, so "בשמן" also finds "שמן" and "הטונה"
+    finds "טונה". Matching is by substring, so "טונה" also finds "פילטונה"."""
+    terms = []
+    for word in query_text.replace('"', " ").replace("'", " ").split():
+        if len(word) >= 4 and word[0] in HEBREW_PREFIXES:
+            word = word[1:]
+        terms.append(word)
+    return terms
+
+
+@mcp.tool()
+def find_products(
+    query_text: str,
+    city: str | None = None,
+    chain: str | None = None,
+    store_ids: list[int] | None = None,
+    limit: int = 300,
+) -> list[dict]:
+    """Broad lexical search. Returns every product whose name or manufacturer
+    contains the words, with prices; YOU (the model) must then filter the rows.
+
+    How it works: the text is split into words; a leading Hebrew prefix letter
+    (ה ו ב ל מ ש כ) is dropped from words of 4+ letters ("בשמן" -> "שמן");
+    each word is matched as a substring of the product name or manufacturer
+    (all words must match). No meaning-based matching, no ranking by relevance.
+
+    Expect irrelevant rows: "טונה" also returns "פילטונה" and any name that
+    merely contains those letters, and names are abbreviated by the chains.
+    Read the names and keep only what the user asked for. Products can have
+    other names the search won't find (a brand without the word, spelling
+    variants), so if something seems missing, search again with another word
+    (e.g. the brand, or a shorter base word).
+
+    Use one or two short base words ("טונה", not "טונה בשמן קנולה 4 יחידות").
+    Optional area: city, chain, store_ids (store ids are per chain, so pass
+    chain with them). One row per chain and product: lowest and highest price
+    in the area (or everywhere), number of stores and the cheapest store.
+    Cheapest first, up to `limit` rows. Then use get_prices for every store."""
+    terms = _search_terms(query_text)
+    if not terms:
+        return []
+    located = bool(city or store_ids)
+    if not located:
+        return query(
+            f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
+                       p.quantity, p.unit_qty, p.min_price, p.max_price, p.stores_count AS stores
+                FROM products p JOIN chains c USING (chain_id)
+                WHERE {CHAIN_FILTER}
+                  AND (SELECT bool_and(p.item_name ILIKE '%%' || w || '%%'
+                                       OR p.manufacturer ILIKE '%%' || w || '%%')
+                       FROM unnest(%(words)s::text[]) AS w)
+                ORDER BY p.min_price, p.item_name LIMIT %(limit)s""",
+            {"chain": chain, "words": terms, "limit": _limit(limit)},
+        )
+    return query(
+        f"""SELECT c.name AS chain_name, p.item_code, min(p.item_name) AS item_name,
+                   min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
+                   min(p.unit_qty) AS unit_qty,
+                   min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
+                   count(*) AS stores,
+                   (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
+                       AS cheapest_store
+            {STORE_PRICES}
+            WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER}
+              AND (SELECT bool_and(p.item_name ILIKE '%%' || w || '%%'
+                                   OR p.manufacturer ILIKE '%%' || w || '%%')
+                   FROM unnest(%(words)s::text[]) AS w)
+            GROUP BY c.name, p.chain_id, p.item_code
+            ORDER BY min(x.agorot), min(p.item_name) LIMIT %(limit)s""",
+        {"chain": chain, "city": city, "store_ids": store_ids, "words": terms,
          "limit": _limit(limit)},
     )
 

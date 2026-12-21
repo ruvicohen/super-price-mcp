@@ -56,6 +56,14 @@ def test_tools(loaded):
     cmp = app.compare_chains(["7290004131074"])
     assert [(r["chain_name"], r["min_price"]) for r in cmp] == [("רמי לוי", 6.5), ("שופרסל", 6.9)]
 
+    found = app.find_products("החלב")  # prefix ה dropped
+    assert {r["item_code"] for r in found} == {"7290004131074"}
+    assert {r["chain_name"] for r in found} == {"שופרסל", "רמי לוי"}
+    assert app.find_products("טרה")  # manufacturer matches too
+    local = app.find_products("חלב", city="מודיעין")
+    assert local and all(r["cheapest_store"] for r in local)
+    assert app.find_products("אין-כזה") == []
+
     store = app.get_store_prices("SHUFERSAL", 1, "במבה")
     assert store[0]["price"] == 5.2 and len(store) == 1
 
