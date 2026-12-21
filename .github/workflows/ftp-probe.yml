@@ -2,6 +2,8 @@ name: FTP probe
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "20 * * * *"   # temporary: learn when each chain publishes
 
 jobs:
   probe:
@@ -9,4 +11,4 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: pip install requests && python tools/ftp_probe.py osherad RamiLevi Keshet
+      - run: python tools/ftp_count.py
