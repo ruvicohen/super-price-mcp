@@ -298,17 +298,34 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
     return cond
 
 
+def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: str = "r") -> str:
+    """How well a name fits, 0 best. Product names start with what the
+    product is ("שמן קנולה 1 ליטר", but "סרדינים בשמן סויה"), so:
+    0 = the name starts with the first word of a search group,
+    1 = a later word of the name starts with it, 2 = it is only inside a word."""
+    cases = []
+    for gi, group in enumerate(groups):
+        for ai, alt in enumerate(group[0]):
+            key = f"{name}_{gi}_{ai}"
+            params[key] = alt.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            cases.append(f"CASE WHEN {column} ILIKE %({key})s || '%%' THEN 0 "
+                         f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
+    return f"LEAST({', '.join(cases)})" if cases else "2"
+
+
 def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
     params = {"chain": chain, "city": city, "store_ids": store_ids, "limit": limit}
     match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, fuzzy=fuzzy,
                        code_col="p.item_code", excludes=excludes)
+    rank = _rank_sql(groups, "p.item_name", params)
     if not (city or store_ids):
         return query(
             f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
-                       p.quantity, p.unit_qty, p.min_price, p.max_price, p.stores_count AS stores
+                       p.quantity, p.unit_qty, p.min_price, p.max_price, p.stores_count AS stores,
+                       {rank} AS fit
                 FROM products p JOIN chains c USING (chain_id)
                 WHERE {CHAIN_FILTER} AND {match}
-                ORDER BY p.min_price, p.item_name LIMIT %(limit)s""",
+                ORDER BY fit, p.min_price, p.item_name LIMIT %(limit)s""",
             params,
         )
     return query(
@@ -318,11 +335,12 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
                    min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
                    count(*) AS stores,
                    (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
-                       AS cheapest_store
+                       AS cheapest_store,
+                   min({rank}) AS fit
             {STORE_PRICES}
             WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
             GROUP BY c.name, p.chain_id, p.item_code
-            ORDER BY min(x.agorot), min(p.item_name) LIMIT %(limit)s""",
+            ORDER BY fit, min(x.agorot), min(p.item_name) LIMIT %(limit)s""",
         params,
     )
 
@@ -362,7 +380,10 @@ def find_products(
     Optional area: city, chain, store_ids (store ids are per chain, so pass
     chain with them). One row per chain and product: lowest and highest price
     in the area (or everywhere), number of stores and the cheapest store.
-    Cheapest first, up to `limit` rows. Then use get_prices for every store."""
+    Order: best `fit` first (0 = the name starts with the word, e.g. "שמן
+    קנולה" for "שמן"; 1 = a later word starts with it; 2 = only inside a word,
+    e.g. "סרדינים בשמן"), then cheapest, up to `limit` rows. Chains cut long
+    names (Rami Levy keeps 20 letters), so check quantity/unit_qty for the size. Then use get_prices for every store."""
     text, excludes = _excludes(query_text)
     groups = _expand(text)
     searched = [" ".join("/".join(alts) for alts in g) for g in groups]
@@ -465,8 +486,9 @@ def compare_basket(
     ["2*חלב 3%", "נייר מגבת | מגבת רב שימושית | מגבות נייר", "שמן קנולה | שמן -שמנת",
      "מיונז", "7290000433103"]. Give city, chain or store_ids (required).
 
-    For every store in the area it takes the CHEAPEST product matching each
-    line. Stores are ranked by total ONLY among stores that have every line
+    For every store in the area it takes, for each line, the cheapest product
+    among those that fit best: names that START with the line's first word
+    ("שמן קנולה" for "שמן") beat names that only contain it ("סרדינים בשמן"). Stores are ranked by total ONLY among stores that have every line
     (`full_baskets`); stores missing lines are listed apart in
     `partial_baskets` with what is missing, and never ranked against full ones.
     `cheapest_per_line` shows the lowest price of each line anywhere in the area.
@@ -494,9 +516,10 @@ def compare_basket(
             continue
         match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, f"b{i}",
                            code_col="p.item_code", excludes=excludes)
+        rank = _rank_sql(groups, "p.item_name", params, f"r{i}")
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
-                       p.unit_qty, x.store_id, x.agorot
+                       p.unit_qty, x.store_id, x.agorot, {rank} AS fit
                 FROM products p JOIN area_chain ac USING (chain_id)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND {match}""")
@@ -511,12 +534,19 @@ def compare_basket(
             cand AS ({" UNION ALL ".join(selects)}),
             best AS (
                 SELECT DISTINCT ON (idx, chain_id, store_id) *
-                FROM cand ORDER BY idx, chain_id, store_id, agorot, item_name)
+                FROM cand ORDER BY idx, chain_id, store_id, fit, agorot, item_name)
             SELECT b.*, c.name AS chain_name, s.name AS store_name, s.city, s.address
             FROM best b JOIN chains c USING (chain_id)
             LEFT JOIN stores s ON s.chain_id = b.chain_id AND s.store_id = b.store_id""",
         params,
     )
+    # A store whose only match for a line merely contains the word inside
+    # another word ("סרדינים בשמן" for "שמן") lacks that line, when other
+    # stores have a real match.
+    best_fit: dict[int, int] = {}
+    for r in rows:
+        best_fit[r["idx"]] = min(best_fit.get(r["idx"], 2), r["fit"])
+    rows = [r for r in rows if r["fit"] <= max(best_fit[r["idx"]], 1)]
     n = len(lines)
     stores: dict = {}
     for r in rows:
@@ -549,7 +579,8 @@ def compare_basket(
         del st["_n"]
     cheapest: dict = {}
     for r in rows:
-        if r["idx"] not in cheapest or r["agorot"] < cheapest[r["idx"]]["agorot"]:
+        if r["idx"] not in cheapest or (r["fit"], r["agorot"]) < (cheapest[r["idx"]]["fit"],
+                                                                  cheapest[r["idx"]]["agorot"]):
             cheapest[r["idx"]] = r
     per_line = [{"item": lines[i]["item"], "price": cheapest[i]["agorot"] / 100,
                  "item_name": cheapest[i]["item_name"], "quantity": cheapest[i]["quantity"],

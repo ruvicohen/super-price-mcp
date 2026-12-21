@@ -93,6 +93,8 @@ def test_tools(loaded):
     assert top["lines"][0]["qty"] == 2 and top["total"] == round(sum(l["line_total"] for l in top["lines"]), 2)
     assert app.compare_basket(["7290004131074"], chain="SHUFERSAL")["full_baskets"]
     assert app.find_products("חלב -טרה")["results"] == []
+    assert app.find_products("חלב")["results"][0]["fit"] == 0
+    assert app.find_products("ליטר")["results"][0]["fit"] == 1
 
     store = app.get_store_prices("SHUFERSAL", 1, "במבה")
     assert store[0]["price"] == 5.2 and len(store) == 1
