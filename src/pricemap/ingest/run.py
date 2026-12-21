@@ -404,8 +404,11 @@ def set_promo_discounts(cur, chain_id: str) -> None:
     empty when the numbers don't make sense (over 90%, usually a weighed item
     or a bundle of different products). One pass over the chain's products,
     so it stays fast for chains with many promotions and stores."""
+    # The rows were just copied in: without fresh statistics the planner
+    # expects one promotion and re-computes the medians for every row.
+    cur.execute("ANALYZE promotions")
     cur.execute(
-        """WITH med AS (
+        """WITH med AS MATERIALIZED (
                SELECT p.item_code,
                       round((percentile_cont(0.5) WITHIN GROUP (ORDER BY u.agorot) / 100.0)::numeric, 2)
                           AS price
