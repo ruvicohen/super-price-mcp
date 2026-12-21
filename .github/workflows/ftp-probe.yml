@@ -2,8 +2,6 @@ name: FTP probe
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "20 * * * *"   # temporary: learn when each chain publishes
 
 jobs:
   probe:
