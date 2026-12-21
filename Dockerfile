@@ -5,7 +5,8 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY config ./config
-RUN pip install --no-cache-dir ".[ingest]" \
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+ && pip install --no-cache-dir ".[ingest]" \
  && python -m playwright install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/*
 ENV TZ=Asia/Jerusalem
