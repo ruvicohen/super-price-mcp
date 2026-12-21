@@ -67,11 +67,16 @@ gcloud run jobs deploy "$JOB" --source . --region "$REGION" \
 # Cloud Scheduler may not be offered in every region; fall back to Europe.
 SCHED_REGION=$REGION
 gcloud scheduler locations list --format='value(locationId)' | grep -qx "$REGION" || SCHED_REGION=europe-west1
+# 19:00: the publishedprices chains (Rami Levy, Osher Ad, ...) upload their
+# files during the morning and noon, so an early run finds their folders empty.
+SCHEDULE="${SCHEDULE:-0 19 * * *}"
 gcloud scheduler jobs create http "$JOB-daily" --location "$SCHED_REGION" \
-  --schedule "30 5 * * *" --time-zone "Asia/Jerusalem" \
+  --schedule "$SCHEDULE" --time-zone "Asia/Jerusalem" \
   --uri "https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs/$JOB:run" \
-  --http-method POST --oauth-service-account-email "$SA" \
-  2>/dev/null || echo "scheduler job already exists"
+  --http-method POST --oauth-service-account-email "$SA" 2>/dev/null \
+|| gcloud scheduler jobs update http "$JOB-daily" --location "$SCHED_REGION" \
+  --schedule "$SCHEDULE" --time-zone "Asia/Jerusalem"
+echo "Daily run scheduled: $SCHEDULE (Israel time)"
 
 echo "Running once now to check..."
 gcloud run jobs execute "$JOB" --region "$REGION" --async
