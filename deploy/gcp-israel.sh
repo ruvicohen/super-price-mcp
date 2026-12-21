@@ -25,6 +25,16 @@ if [ -z "${PROJECT:-}" ]; then
 fi
 : "${PROJECT:?no Google Cloud project found; set PROJECT=<project id>}"
 echo "Using project: $PROJECT"
+# Keep going when the browser tab disconnects (phones drop Cloud Shell often):
+# rerun the rest detached, with output in ~/price-setup.log.
+if [ -z "${DETACHED:-}" ]; then
+  export DATABASE_URL PROJECT DETACHED=1
+  setsid nohup bash "$0" > ~/price-setup.log 2>&1 < /dev/null &
+  echo "Setup continues in the background, even if this tab disconnects."
+  echo "To watch it again later: tail -f ~/price-setup.log"
+  sleep 2
+  exec tail -f ~/price-setup.log
+fi
 REGION=me-west1
 JOB=price-ingest-israel
 # Chains whose sites refuse GitHub's servers (checked 2026-12-20).
@@ -65,4 +75,5 @@ gcloud scheduler jobs create http "$JOB-daily" --location "$SCHED_REGION" \
   2>/dev/null || echo "scheduler job already exists"
 
 echo "Running once now to check..."
-gcloud run jobs execute "$JOB" --region "$REGION" --wait
+gcloud run jobs execute "$JOB" --region "$REGION" --async
+echo "=== DONE: the job is running in Google Cloud (Tel Aviv). You can close this tab. ==="
