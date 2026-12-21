@@ -400,26 +400,26 @@ def load_promotions(conn, chain_id: str, promos: dict[str, tuple], today: date) 
 
 def set_promo_discounts(cur, chain_id: str) -> None:
     """Compare each promotion's price per unit (discounted_price / min_qty)
-    with the median shelf price of its first item at the promotion's stores.
-    percent_off stays empty when the numbers don't make sense (over 90%,
-    usually a weighed item or a bundle of different products)."""
+    with the chain's median shelf price of its first item. percent_off stays
+    empty when the numbers don't make sense (over 90%, usually a weighed item
+    or a bundle of different products). One pass over the chain's products,
+    so it stays fast for chains with many promotions and stores."""
     cur.execute(
-        """UPDATE promotions pr SET regular_price = r.price,
-                  percent_off = CASE
-                      WHEN pr.discounted_price IS NULL OR r.price IS NULL OR r.price <= 0 THEN NULL
-                      ELSE round(100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
-                                        / r.price), 1) END
-           FROM (
-               SELECT pr2.promotion_id,
+        """WITH med AS (
+               SELECT p.item_code,
                       round((percentile_cont(0.5) WITHIN GROUP (ORDER BY u.agorot) / 100.0)::numeric, 2)
                           AS price
-               FROM promotions pr2
-               JOIN products p ON p.chain_id = pr2.chain_id AND p.item_code = pr2.item_codes[1]
-               CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS u(store_id, agorot)
-               WHERE pr2.chain_id = %(chain)s AND u.store_id = ANY(pr2.store_ids)
-               GROUP BY pr2.promotion_id
-           ) r
-           WHERE pr.chain_id = %(chain)s AND pr.promotion_id = r.promotion_id""",
+               FROM products p CROSS JOIN LATERAL unnest(p.prices) AS u(agorot)
+               WHERE p.chain_id = %(chain)s
+                 AND p.item_code IN (SELECT item_codes[1] FROM promotions WHERE chain_id = %(chain)s)
+               GROUP BY p.item_code)
+           UPDATE promotions pr SET regular_price = med.price,
+                  percent_off = CASE
+                      WHEN pr.discounted_price IS NULL OR med.price <= 0 THEN NULL
+                      ELSE round(100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
+                                        / med.price), 1) END
+           FROM med
+           WHERE pr.chain_id = %(chain)s AND med.item_code = pr.item_codes[1]""",
         {"chain": chain_id},
     )
     cur.execute(

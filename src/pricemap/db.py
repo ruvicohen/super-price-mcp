@@ -64,8 +64,16 @@ CREATE TABLE IF NOT EXISTS price_changes (
     PRIMARY KEY (chain_id, item_code, changed_on)
 );
 -- Upgrade: the first version also saved every first price, which doubled the size.
-ALTER TABLE price_changes ADD COLUMN IF NOT EXISTS old_prices INTEGER[];
-DELETE FROM price_changes WHERE old_prices IS NULL;
+-- Migrations run only when needed: ALTER TABLE takes a lock that waits for
+-- (and then blocks) every running ingest, even when the column exists.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'price_changes' AND column_name = 'old_prices') THEN
+        ALTER TABLE price_changes ADD COLUMN old_prices INTEGER[];
+        DELETE FROM price_changes WHERE old_prices IS NULL;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS price_changes_item_idx ON price_changes (item_code, changed_on);
 
 -- Promotions per chain. One row per promotion, with the stores that run it.
@@ -93,8 +101,14 @@ CREATE TABLE IF NOT EXISTS promotions (
 CREATE INDEX IF NOT EXISTS promotions_items_idx ON promotions USING gin (item_codes);
 -- Usual shelf price of the promotion's first item at its stores, and how much
 -- cheaper the promotion makes one unit (filled by the ingest).
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS regular_price NUMERIC(10, 2);
-ALTER TABLE promotions ADD COLUMN IF NOT EXISTS percent_off NUMERIC(5, 1);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'promotions' AND column_name = 'percent_off') THEN
+        ALTER TABLE promotions ADD COLUMN IF NOT EXISTS regular_price NUMERIC(10, 2);
+        ALTER TABLE promotions ADD COLUMN IF NOT EXISTS percent_off NUMERIC(5, 1);
+    END IF;
+END $$;
 
 -- Each API key has its own watchlist; the admin key (MCP_API_KEY) is 'admin'.
 CREATE TABLE IF NOT EXISTS watchlist (
