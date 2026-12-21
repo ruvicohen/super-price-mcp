@@ -33,7 +33,13 @@ price transparency law, refreshed once a day. Prices are shelf prices in ILS
 without promotions. item_code is usually the product barcode. To find
 products use find_products with one short base word (e.g. "טונה") plus the
 city/chain/store, and pick the relevant rows yourself; it returns every brand
-and variant with prices. search_products finds item codes by exact words.
+and variant with prices. Search rules: chains abbreviate names and mix Hebrew
+and English (e.g. "XL" for "אקסל"), so put alternatives in one call with "|"
+("אקסל | XL | משקה אנרגיה"), read the `hint` in the answer, and if a product
+is still missing try the brand, English spelling or a shorter word before
+saying it isn't sold. When you find a product under another name, call
+add_alias so the next search finds it. search_products finds item codes by
+exact words.
 Then get_prices (every store), compare_chains (per chain) or
 get_price_history. get_promotions lists today's promotions (sort_by="discount"
 for the biggest real discounts); get_price_drops lists recent shelf price cuts.
@@ -178,6 +184,8 @@ def search_products(query_text: str, chain: str | None = None, limit: int = 20) 
 
 
 HEBREW_PREFIXES = "הובלמשכ"
+FUZZY_HINT = ("add_alias(word, alias) saves another name of a word for everyone, so the "
+              "next search finds it directly.")
 
 
 def _search_terms(query_text: str) -> list[str]:
@@ -192,49 +200,79 @@ def _search_terms(query_text: str) -> list[str]:
     return terms
 
 
-@mcp.tool()
-def find_products(
-    query_text: str,
-    city: str | None = None,
-    chain: str | None = None,
-    store_ids: list[int] | None = None,
-    limit: int = 300,
-) -> list[dict]:
-    """Broad lexical search. Returns every product whose name or manufacturer
-    contains the words, with prices; YOU (the model) must then filter the rows.
+def _aliases(words: list[str]) -> dict[str, list[str]]:
+    """Saved other names of each word (see add_alias)."""
+    keys = sorted({w.lower() for w in words} | {w[1:].lower() for w in words
+                                                 if len(w) >= 4 and w[0] in HEBREW_PREFIXES})
+    if not keys:
+        return {}
+    found: dict[str, list[str]] = {}
+    for row in query("SELECT term, alias FROM search_aliases WHERE term = ANY(%(k)s) "
+                     "ORDER BY term, alias", {"k": keys}):
+        found.setdefault(row["term"], []).append(row["alias"])
+    return found
 
-    How it works: the text is split into words; a leading Hebrew prefix letter
-    (ה ו ב ל מ ש כ) is dropped from words of 4+ letters ("בשמן" -> "שמן");
-    each word is matched as a substring of the product name or manufacturer
-    (all words must match). No meaning-based matching, no ranking by relevance.
 
-    Expect irrelevant rows: "טונה" also returns "פילטונה" and any name that
-    merely contains those letters, and names are abbreviated by the chains.
-    Read the names and keep only what the user asked for. Products can have
-    other names the search won't find (a brand without the word, spelling
-    variants), so if something seems missing, search again with another word
-    (e.g. the brand, or a shorter base word).
+def _expand(query_text: str) -> list[list[list[str]]]:
+    """Search groups. "|" separates alternatives (a row may match any group);
+    in a group every word must match, and a word matches itself or any of its
+    saved aliases. Returns groups -> words -> alternatives."""
+    groups = [_search_terms(part) for part in query_text.split("|")]
+    groups = [g for g in groups if g]
+    raw = [w for part in query_text.split("|") for w in part.replace('"', " ").replace("'", " ").split()]
+    aliases = _aliases(raw + [w for g in groups for w in g])
+    out = []
+    for g in groups:
+        words = []
+        for w in g:
+            alts = [w]
+            for key in (w.lower(), *(o.lower() for o in raw if o[1:].lower() == w.lower())):
+                alts += [a for a in aliases.get(key, []) if a.lower() not in map(str.lower, alts)]
+            words.append(alts)
+        if words not in out:
+            out.append(words)
+    return out
 
-    Use one or two short base words ("טונה", not "טונה בשמן קנולה 4 יחידות").
-    Optional area: city, chain, store_ids (store ids are per chain, so pass
-    chain with them). One row per chain and product: lowest and highest price
-    in the area (or everywhere), number of stores and the cheapest store.
-    Cheapest first, up to `limit` rows. Then use get_prices for every store."""
-    terms = _search_terms(query_text)
-    if not terms:
-        return []
-    located = bool(city or store_ids)
-    if not located:
+
+def _like(text: str) -> str:
+    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
+               name: str = "m", fuzzy: bool = False) -> str:
+    """SQL condition for the search groups, with its values added to params.
+    Built as plain ORs/ANDs of ILIKE so Postgres can use the trigram index.
+    fuzzy=True matches similar spellings instead (pg_trgm word similarity) on
+    the first column, using only the words as typed."""
+    ors = []
+    for gi, group in enumerate(groups):
+        ands = []
+        for wi, alts in enumerate(group):
+            parts = []
+            for ai, alt in enumerate(alts[:1] if fuzzy else alts):
+                key = f"{name}_{gi}_{wi}_{ai}"
+                if fuzzy:
+                    params[key] = alt
+                    parts.append(f"%({key})s <%% {columns[0]}")
+                else:
+                    params[key] = _like(alt)
+                    parts += [f"{col} ILIKE %({key})s" for col in columns]
+            ands.append("(" + " OR ".join(parts) + ")")
+        ors.append("(" + " AND ".join(ands) + ")")
+    return "(" + " OR ".join(ors) + ")" if ors else "false"
+
+
+def _find_rows(groups, city, chain, store_ids, limit, fuzzy):
+    params = {"chain": chain, "city": city, "store_ids": store_ids, "limit": limit}
+    match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, fuzzy=fuzzy)
+    if not (city or store_ids):
         return query(
             f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
                        p.quantity, p.unit_qty, p.min_price, p.max_price, p.stores_count AS stores
                 FROM products p JOIN chains c USING (chain_id)
-                WHERE {CHAIN_FILTER}
-                  AND (SELECT bool_and(p.item_name ILIKE '%%' || w || '%%'
-                                       OR p.manufacturer ILIKE '%%' || w || '%%')
-                       FROM unnest(%(words)s::text[]) AS w)
+                WHERE {CHAIN_FILTER} AND {match}
                 ORDER BY p.min_price, p.item_name LIMIT %(limit)s""",
-            {"chain": chain, "words": terms, "limit": _limit(limit)},
+            params,
         )
     return query(
         f"""SELECT c.name AS chain_name, p.item_code, min(p.item_name) AS item_name,
@@ -245,15 +283,126 @@ def find_products(
                    (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
                        AS cheapest_store
             {STORE_PRICES}
-            WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER}
-              AND (SELECT bool_and(p.item_name ILIKE '%%' || w || '%%'
-                                   OR p.manufacturer ILIKE '%%' || w || '%%')
-                   FROM unnest(%(words)s::text[]) AS w)
+            WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
             GROUP BY c.name, p.chain_id, p.item_code
             ORDER BY min(x.agorot), min(p.item_name) LIMIT %(limit)s""",
-        {"chain": chain, "city": city, "store_ids": store_ids, "words": terms,
-         "limit": _limit(limit)},
+        params,
     )
+
+
+@mcp.tool()
+def find_products(
+    query_text: str,
+    city: str | None = None,
+    chain: str | None = None,
+    store_ids: list[int] | None = None,
+    limit: int = 300,
+) -> dict:
+    """Broad lexical search. Returns every product whose name or manufacturer
+    contains the words, with prices; YOU (the model) must then filter the rows.
+
+    How it works: the text is split into words; a leading Hebrew prefix letter
+    (ה ו ב ל מ ש כ) is dropped from words of 4+ letters ("בשמן" -> "שמן");
+    each word is matched as a substring of the product name or manufacturer
+    (all words must match). Each word also matches its saved aliases (e.g.
+    "אקסל" also finds "XL"); `searched` shows what was actually looked for.
+    Separate alternatives with "|" to search them all at once, e.g.
+    "אקסל | XL | משקה אנרגיה" or "שמן קנולה | שמן חמניות". If nothing matches
+    exactly, similar spellings are tried (match="fuzzy"). No meaning-based
+    matching, no ranking by relevance.
+
+    Expect irrelevant rows: "טונה" also returns "פילטונה" and any name that
+    merely contains those letters, and names are abbreviated by the chains.
+    Read the names and keep only what the user asked for. Read `hint`: it says
+    when results were cut by the limit or look incomplete. Products can have
+    other names (a brand without the word, English, spelling variants): search
+    again with the brand, English spelling or a shorter word, and when you find
+    the product under another name call add_alias so it is found next time.
+
+    Use one or two short base words ("טונה", not "טונה בשמן קנולה 4 יחידות").
+    Optional area: city, chain, store_ids (store ids are per chain, so pass
+    chain with them). One row per chain and product: lowest and highest price
+    in the area (or everywhere), number of stores and the cheapest store.
+    Cheapest first, up to `limit` rows. Then use get_prices for every store."""
+    groups = _expand(query_text)
+    searched = [" ".join("/".join(alts) for alts in g) for g in groups]
+    if not groups:
+        return {"searched": [], "match": "none", "results": [],
+                "hint": "Empty query: give one short base word, e.g. \"טונה\"."}
+    limit = _limit(limit)
+    rows = _find_rows(groups, city, chain, store_ids, limit, fuzzy=False)
+    mode = "exact"
+    if not rows:
+        rows = _find_rows(groups, city, chain, store_ids, limit, fuzzy=True)
+        mode = "fuzzy" if rows else "none"
+    where = " in this area" if (city or store_ids or chain) else ""
+    if mode == "none":
+        hint = (f"Nothing found{where}, not even similar spellings. Try a shorter base word, "
+                "the brand, English spelling, or several alternatives with \"|\"; "
+                + ("or drop the city/chain filter. " if where else "") + FUZZY_HINT)
+    elif mode == "fuzzy":
+        hint = ("No exact match; these rows only have SIMILAR spellings, so check every name. "
+                "If one is what the user meant, " + FUZZY_HINT)
+    elif len(rows) >= limit:
+        hint = (f"Cut at limit={limit}; there are more rows. Add a second word, a city or "
+                "chain, or raise limit (max 500). Rows are cheapest first.")
+    elif len(rows) < 5:
+        hint = (f"Only {len(rows)} rows. The product may also be listed under another name: "
+                "try the brand, English spelling, a shorter word, or alternatives with \"|\". "
+                + FUZZY_HINT)
+    else:
+        hint = None
+    return {"searched": searched, "match": mode, "count": len(rows), "hint": hint,
+            "results": rows}
+
+
+@mcp.tool()
+def add_alias(word: str, alias: str) -> dict:
+    """Save another name of a search word, for everyone: after
+    add_alias("אקסל", "XL") a search for "אקסל" also finds names with "XL".
+    Use it when you found a product under a name the search missed (a brand
+    in English, a spelling variant, an abbreviation the chain uses). `word` is
+    one word; `alias` is the text that appears in product names. Works both
+    ways when the alias is one word too."""
+    word = word.strip().lower()
+    alias = alias.strip()
+    if not word or not alias or " " in word or len(word) > 40 or len(alias) > 60:
+        raise ValueError("word must be one word and alias a short text")
+    if word == alias.lower():
+        raise ValueError("word and alias are the same")
+    pairs = [(word, alias)]
+    if " " not in alias:
+        pairs.append((alias.lower(), word))
+    for term, other in pairs:
+        query("""INSERT INTO search_aliases (term, alias, added_by)
+                 VALUES (%(t)s, %(a)s, %(by)s) ON CONFLICT DO NOTHING""",
+              {"t": term, "a": other, "by": current_user.get()}, write=True)
+    return {"saved": [f"{t} -> {a}" for t, a in pairs]}
+
+
+@mcp.tool()
+def list_aliases(word: str | None = None) -> list[dict]:
+    """Saved aliases (other names) used by find_products, optionally for one word."""
+    return query(
+        """SELECT term AS word, alias, added_by, added_at FROM search_aliases
+           WHERE %(w)s::text IS NULL OR term = lower(%(w)s) OR lower(alias) = lower(%(w)s)
+           ORDER BY term, alias LIMIT 500""",
+        {"w": word.strip() if word else None},
+    )
+
+
+@mcp.tool()
+def remove_alias(word: str, alias: str) -> dict:
+    """Delete a wrong alias (owner's key only), in both directions."""
+    _require_admin()
+    rows = query(
+        """DELETE FROM search_aliases
+           WHERE (term = lower(%(w)s) AND lower(alias) = lower(%(a)s))
+              OR (term = lower(%(a)s) AND lower(alias) = lower(%(w)s))
+           RETURNING term""",
+        {"w": word.strip(), "a": alias.strip()}, write=True,
+    )
+    return {"removed": len(rows)}
 
 
 @mcp.tool()
@@ -361,6 +510,8 @@ def get_promotions(
 ) -> list[dict]:
     """Promotions running today. Filter by item codes, by words in the
     promotion text or product names (Hebrew), by chain, city or store ids.
+    query_text works like find_products: prefix letters dropped, saved
+    aliases included, "|" separates alternatives ("אקסל | משקה אנרגיה").
 
     discounted_price is the price for min_qty units (e.g. 2 for 12.00),
     discounted_unit_price is per unit. is_club_only means a club card is
@@ -373,16 +524,17 @@ def get_promotions(
     percent_off first) and e.g. min_percent_off=30; sort_by="stores" (default)
     puts the promotions that run in the most stores first."""
     codes = _codes(item_codes or [])
-    words = [w for w in (query_text or "").split() if w]
+    groups = _expand(query_text or "")
+    params: dict = {}
+    names_match = _match_sql(groups, ["item_name"], params, "n")
+    text_match = _match_sql(groups, ["pr.description"], params, "d")
     order = ("pr.percent_off DESC NULLS LAST, cardinality(pr.store_ids) DESC"
              if sort_by == "discount" else "cardinality(pr.store_ids) DESC, pr.ends_at")
     return query(
         f"""WITH named AS (
                 SELECT array_agg(DISTINCT item_code) AS codes FROM (
                     SELECT item_code FROM products
-                    WHERE cardinality(%(words)s::text[]) > 0
-                      AND (SELECT bool_and(item_name ILIKE '%%' || w || '%%')
-                           FROM unnest(%(words)s::text[]) AS w)
+                    WHERE %(has_words)s AND {names_match}
                     LIMIT 500) x
             )
             SELECT pr.chain_id, c.name AS chain_name, pr.promotion_id, pr.description,
@@ -410,9 +562,7 @@ def get_promotions(
               AND (%(club)s OR NOT coalesce(pr.is_club_only, false))
               AND (%(coupons)s OR NOT coalesce(pr.is_coupon, false))
               AND (cardinality(%(codes)s::text[]) = 0 OR pr.item_codes && %(codes)s::text[])
-              AND (cardinality(%(words)s::text[]) = 0
-                   OR (SELECT bool_and(pr.description ILIKE '%%' || w || '%%')
-                       FROM unnest(%(words)s::text[]) AS w)
+              AND (NOT %(has_words)s OR {text_match}
                    OR pr.item_codes && coalesce((SELECT codes FROM named), '{{}}'))
               AND (%(store_ids)s::int[] IS NULL OR pr.store_ids && %(store_ids)s::int[])
               AND (%(city)s::text IS NULL OR EXISTS (
@@ -422,7 +572,7 @@ def get_promotions(
               AND (%(min_off)s::numeric IS NULL OR pr.percent_off >= %(min_off)s::numeric)
             ORDER BY {order}
             LIMIT %(limit)s""",
-        {"min_off": min_percent_off, "codes": codes, "words": words, "chain": chain, "city": city, "store_ids": store_ids,
+        params | {"min_off": min_percent_off, "codes": codes, "has_words": bool(groups), "chain": chain, "city": city, "store_ids": store_ids,
          "club": include_club_only, "coupons": include_coupons, "limit": _limit(limit)},
     )
 

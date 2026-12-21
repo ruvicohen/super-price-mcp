@@ -22,6 +22,8 @@ GitHub Actions (daily 05:00 IL)          Render web service
 | `data_status` | Last ingest per chain, totals, database size |
 | `list_chains` | Chains with store and product counts |
 | `find_stores(city, chain, name)` | Stores and their ids (ids are per chain) |
+| `find_products(query_text, city, chain, store_ids, limit)` | Broad search: every product whose name or manufacturer contains the words (prefix letters dropped, saved aliases included, `\|` for alternatives, fuzzy fallback), with a `hint` when results look cut or incomplete; the model filters |
+| `add_alias(word, alias)` / `list_aliases(word)` / `remove_alias(word, alias)` | Other names of a search word (e.g. אקסל ↔ XL) used by find_products and get_promotions; removing is owner-only |
 | `search_products(query_text, chain)` | Item codes matching a Hebrew name or barcode, with min/max price nationwide |
 | `get_prices(item_codes, chain, city, store_ids)` | Current price in every store, cheapest first |
 | `compare_chains(item_codes, city)` | Min/max/average price per chain |

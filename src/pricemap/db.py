@@ -145,6 +145,32 @@ CREATE TABLE IF NOT EXISTS api_usage (
     PRIMARY KEY (key_hash, day)
 );
 
+-- Other names of a word for product search (brands, English, spelling), e.g.
+-- "אקסל" <-> "XL". find_products also looks for the aliases of each word.
+CREATE TABLE IF NOT EXISTS search_aliases (
+    term      TEXT NOT NULL,
+    alias     TEXT NOT NULL,
+    added_by  TEXT NOT NULL DEFAULT 'seed',
+    added_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (term, alias)
+);
+INSERT INTO search_aliases (term, alias)
+SELECT lower(t), a FROM (VALUES
+    ('אקסל', 'XL'), ('xl', 'אקסל'),
+    ('רדבול', 'רד בול'), ('רדבול', 'RED BULL'),
+    ('נסקפה', 'נס קפה'), ('נסקפה', 'NESCAFE'),
+    ('קוקה', 'COCA'), ('קולה', 'COLA'),
+    ('פפסי', 'PEPSI'), ('pepsi', 'פפסי'),
+    ('קורנפלקס', 'קורן פלקס'), ('קורנפלקס', 'CORN FLAKES'),
+    ('נוטלה', 'NUTELLA'), ('פרינגלס', 'PRINGLES'), ('אוראו', 'OREO'),
+    ('קיטקט', 'KIT KAT'), ('קיטקט', 'קיט קט'), ('ליפטון', 'LIPTON'),
+    ('שמפו', 'SHAMPOO'), ('טישו', 'TISSUE'), ('יוגורט', 'יגורט'), ('פסטה', 'PASTA'), ('ספגטי', 'SPAGHETTI'),
+    ('קטשופ', 'KETCHUP'), ('מיונז', 'MAYO'),
+    ('טונה', 'TUNA'), ('דיאט', 'DIET'), ('זירו', 'ZERO')
+) AS v(t, a)
+WHERE NOT EXISTS (SELECT 1 FROM search_aliases)  -- seed once only
+ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS ingest_runs (
     id            BIGSERIAL PRIMARY KEY,
     chain         TEXT NOT NULL,

@@ -57,12 +57,31 @@ def test_tools(loaded):
     assert [(r["chain_name"], r["min_price"]) for r in cmp] == [("רמי לוי", 6.5), ("שופרסל", 6.9)]
 
     found = app.find_products("החלב")  # prefix ה dropped
-    assert {r["item_code"] for r in found} == {"7290004131074"}
-    assert {r["chain_name"] for r in found} == {"שופרסל", "רמי לוי"}
-    assert app.find_products("טרה")  # manufacturer matches too
-    local = app.find_products("חלב", city="מודיעין")
+    assert found["match"] == "exact" and found["count"] == 2
+    assert {r["item_code"] for r in found["results"]} == {"7290004131074"}
+    assert {r["chain_name"] for r in found["results"]} == {"שופרסל", "רמי לוי"}
+    assert "Only 2 rows" in found["hint"]
+    assert app.find_products("טרה")["results"]  # manufacturer matches too
+    local = app.find_products("חלב", city="מודיעין")["results"]
     assert local and all(r["cheapest_store"] for r in local)
-    assert app.find_products("אין-כזה") == []
+    none = app.find_products("אין-כזה")
+    assert none["results"] == [] and none["match"] == "none" and "add_alias" in none["hint"]
+    # alternatives with |
+    both = app.find_products("במבה | עגבניות")["results"]
+    assert {r["item_name"] for r in both} >= {"במבה אסם 80 גרם", "עגבניות"}
+    # fuzzy: a typo still finds similar names
+    fuzzy = app.find_products("עגבנייות")
+    assert fuzzy["match"] == "fuzzy" and fuzzy["results"][0]["item_name"] == "עגבניות"
+    # aliases: seeded, added, used, removed
+    assert app.list_aliases("אקסל")
+    assert app.find_products("ביסלי")["match"] == "none"
+    app.add_alias("ביסלי", "במבה")
+    aliased = app.find_products("ביסלי")
+    assert aliased["searched"] == ["יסלי/במבה"]  # prefix-like ב dropped, aliases kept and aliased["results"]
+    assert app.find_products("הביסלי")["results"]  # alias of the word without its prefix
+    assert app.get_promotions(query_text="ביסלי", include_coupons=True)
+    assert app.remove_alias("ביסלי", "במבה")["removed"] == 2
+    assert app.find_products("ביסלי")["results"] == []
 
     store = app.get_store_prices("SHUFERSAL", 1, "במבה")
     assert store[0]["price"] == 5.2 and len(store) == 1
