@@ -90,5 +90,25 @@ def test_key_in_headers_and_unencoded_plus(client, monkeypatch):
     assert client.post("/mcp", json=body, headers={**HEADERS, "Authorization": "Bearer a+b/c="}).status_code == 200
     assert client.post("/mcp", json=body, headers={**HEADERS, "X-API-Key": "a+b/c="}).status_code == 200
     assert client.post("/mcp?key=a+b/c=", json=body, headers=HEADERS).status_code == 200
+    assert client.post("/mcp", json=body, headers=HEADERS).status_code == 200  # guest
+    monkeypatch.setattr(server, "PUBLIC_ACCESS", False)
     r = client.post("/mcp", json=body, headers=HEADERS)
     assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Bearer")
+
+
+def test_guests_without_key(client, monkeypatch):
+    from pricemap.server import app as server
+
+    monkeypatch.setattr(server, "PUBLIC_DAILY_LIMIT", 2)
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "data_status", "arguments": {}}}
+    assert client.post("/mcp", json=body, headers=HEADERS).status_code == 200
+    # Guests cannot use the admin tools.
+    admin = {**body, "params": {"name": "list_api_keys", "arguments": {}}}
+    assert client.post("/mcp", json=admin, headers=HEADERS).json()["result"]["isError"] is True
+    # The daily limit is per IP address; another address has its own.
+    assert client.post("/mcp", json=body, headers=HEADERS).status_code == 429
+    other = {**HEADERS, "X-Forwarded-For": "203.0.113.9"}
+    assert client.post("/mcp", json=body, headers=other).status_code == 200
+    # A wrong key is still refused.
+    assert client.post("/mcp?key=typo", json=body, headers=HEADERS).status_code == 401

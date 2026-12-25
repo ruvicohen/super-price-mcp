@@ -55,6 +55,8 @@ MAX_LIMIT = 500
 ADMIN = "admin"
 DEFAULT_DAILY_LIMIT = 200
 PER_MINUTE_LIMIT = int(os.environ.get("PER_MINUTE_LIMIT", "30"))
+# Anyone may connect without a key (as a limited guest); set to 0 to require keys.
+PUBLIC_ACCESS = os.environ.get("PUBLIC_ACCESS", "1") not in ("0", "false", "no")
 
 # Who is calling: "admin" for MCP_API_KEY, otherwise the name of their key.
 current_user: contextvars.ContextVar[str] = contextvars.ContextVar("current_user", default=ADMIN)
@@ -1007,6 +1009,35 @@ def _count_tool_calls(body: bytes) -> int:
     return sum(1 for m in messages if isinstance(m, dict) and m.get("method") == "tools/call")
 
 
+PUBLIC_DAILY_LIMIT = int(os.environ.get("PUBLIC_DAILY_LIMIT", str(DEFAULT_DAILY_LIMIT)))
+
+
+def _charge_guest(ip_hash: str, calls: int) -> str | None:
+    """Count the calls of a keyless user (one per IP address). Returns an error."""
+    if calls == 0:
+        return None
+    with connect() as conn:
+        used = conn.execute(
+            """INSERT INTO api_usage (key_hash, day, calls) VALUES (%s, current_date, %s)
+               ON CONFLICT (key_hash, day) DO UPDATE SET calls = api_usage.calls + EXCLUDED.calls
+               RETURNING calls""",
+            (ip_hash, calls),
+        ).fetchone()[0]
+        if used > PUBLIC_DAILY_LIMIT:
+            conn.rollback()
+            return f"daily limit of {PUBLIC_DAILY_LIMIT} tool calls reached, try again tomorrow"
+        conn.commit()
+    return None
+
+
+def _client_ip(request: Request) -> str:
+    # Render (and most hosts) put the caller's address first in X-Forwarded-For.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 def _charge(key_hash: str, calls: int) -> tuple[str | None, str | None]:
     """Look up a user key and count its calls. Returns (user name, error)."""
     with connect() as conn:
@@ -1037,10 +1068,14 @@ class ApiKeyMiddleware:
     The key is accepted as "Authorization: Bearer <key>", "X-API-Key: <key>"
     or ?key=<key>.
 
-    MCP_API_KEY is the owner's key: no limits. Keys created with create_api_key
-    are limited per day (tool calls) and per minute (requests). The key is sent
-    as a Bearer token or as ?key=... in the URL. Without MCP_API_KEY set, the
-    server is open (local development).
+    MCP_API_KEY is the owner's key: no limits, and the only key for the admin
+    tools. Keys created with create_api_key are limited per day (tool calls)
+    and per minute (requests). Without a key the server is open to anyone
+    (PUBLIC_ACCESS, default on): each IP address is a guest with its own
+    limits (PUBLIC_DAILY_LIMIT tool calls a day, PER_MINUTE_LIMIT requests a
+    minute) and its own watchlist. A wrong key is refused, so typos show.
+    Without MCP_API_KEY set, the server is open with no limits (local
+    development).
     """
 
     def __init__(self, app, api_key: str | None):
@@ -1088,6 +1123,16 @@ class ApiKeyMiddleware:
             if error:
                 status = 401 if user is None else 429
                 return await _error(scope, receive, send, status, error)
+            receive = _replay(body)
+        elif PUBLIC_ACCESS:
+            ip_hash = _hash("guest:" + _client_ip(request))
+            user = "guest-" + ip_hash[:10]
+            if self._too_fast(ip_hash):
+                return await _error(scope, receive, send, 429, f"more than {PER_MINUTE_LIMIT} requests a minute")
+            body = await request.body() if scope.get("method") == "POST" else b""
+            error = await to_thread.run_sync(_charge_guest, ip_hash, _count_tool_calls(body))
+            if error:
+                return await _error(scope, receive, send, 429, error)
             receive = _replay(body)
         else:
             user = None
