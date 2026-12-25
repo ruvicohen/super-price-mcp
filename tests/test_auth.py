@@ -110,5 +110,12 @@ def test_guests_without_key(client, monkeypatch):
     assert client.post("/mcp", json=body, headers=HEADERS).status_code == 429
     other = {**HEADERS, "X-Forwarded-For": "203.0.113.9"}
     assert client.post("/mcp", json=body, headers=other).status_code == 200
+    # Guests have no watchlist (they may share an address).
+    watch = {**body, "params": {"name": "get_watchlist", "arguments": {}}}
+    assert client.post("/mcp", json=watch, headers=other).json()["result"]["isError"] is True
+    # A total for all guests together.
+    monkeypatch.setattr(server, "PUBLIC_TOTAL_DAILY_LIMIT", 3)
+    third = {**HEADERS, "X-Forwarded-For": "203.0.113.10"}
+    assert client.post("/mcp", json=body, headers=third).status_code == 429
     # A wrong key is still refused.
     assert client.post("/mcp?key=typo", json=body, headers=HEADERS).status_code == 401
