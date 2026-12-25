@@ -23,6 +23,7 @@ import psycopg
 from anyio import to_thread
 from psycopg.rows import dict_row
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -442,9 +443,9 @@ def add_alias(word: str, alias: str) -> dict:
     word = word.strip().lower()
     alias = alias.strip()
     if not word or not alias or " " in word or len(word) > 40 or len(alias) > 60:
-        raise ValueError("word must be one word and alias a short text")
+        raise ToolError("word must be one word and alias a short text")
     if word == alias.lower():
-        raise ValueError("word and alias are the same")
+        raise ToolError("word and alias are the same")
     pairs = [(word, alias)]
     if " " not in alias:
         pairs.append((alias.lower(), word))
@@ -539,11 +540,11 @@ def compare_basket(
     `not_found` matched nothing in the area: search them with find_products.
     Shelf prices, without promotions."""
     if not (city or chain or store_ids):
-        raise ValueError("Give a city, chain or store_ids for the basket comparison.")
+        raise ToolError("Give a city, chain or store_ids for the basket comparison.")
     if not items:
-        raise ValueError("items is empty")
+        raise ToolError("items is empty")
     if len(items) > 40:
-        raise ValueError("At most 40 basket lines")
+        raise ToolError("At most 40 basket lines")
     params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
     lines, selects, t_idx, t_size = [], [], [], []
     for i, raw in enumerate(items):
@@ -568,7 +569,7 @@ def compare_basket(
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND {match}""")
     if not selects:
-        raise ValueError("No search words in items")
+        raise ToolError("No search words in items")
     params |= {"t_idx": t_idx, "t_size": t_size}
     rows = query(
         f"""WITH area AS (
@@ -883,7 +884,7 @@ def _watch_owner() -> str:
     own servers), so they get no watchlist."""
     user = current_user.get()
     if user == GUEST:
-        raise PermissionError("The watchlist needs a personal key. Connect with ?key=<your key> "
+        raise ToolError("The watchlist needs a personal key. Connect with ?key=<your key> "
                               "(ask the server's owner for one).")
     return user
 
@@ -955,7 +956,7 @@ def _hash(key: str) -> str:
 
 def _require_admin() -> None:
     if current_user.get() != ADMIN:
-        raise PermissionError("Only the owner's key (MCP_API_KEY) can manage API keys.")
+        raise ToolError("Only the owner's key (MCP_API_KEY) can manage API keys.")
 
 
 @mcp.tool(annotations=WRITE)
@@ -965,7 +966,7 @@ def create_api_key(name: str, daily_limit: int = DEFAULT_DAILY_LIMIT) -> dict:
     _require_admin()
     name = name.strip()
     if not name or name == ADMIN:
-        raise ValueError("Choose another name.")
+        raise ToolError("Choose another name.")
     key = "spm_" + secrets.token_urlsafe(24)
     query(
         """INSERT INTO api_keys (key_hash, name, daily_limit) VALUES (%(h)s, %(name)s, %(limit)s)""",
@@ -1007,7 +1008,7 @@ def update_api_key(name: str, daily_limit: int | None = None, active: bool | Non
         write=True,
     )
     if not rows:
-        raise ValueError(f"No key named {name!r}.")
+        raise ToolError(f"No key named {name!r}.")
     return rows[0]
 
 
