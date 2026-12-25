@@ -23,6 +23,8 @@ import psycopg
 from anyio import to_thread
 from psycopg.rows import dict_row
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -51,10 +53,18 @@ search in Hebrew."""
 
 mcp = MCPServer(name="super-price-map", instructions=INSTRUCTIONS, version="0.1.0")
 
+# ChatGPT and others ask before every call of a tool not marked read-only.
+READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+DELETE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+
 MAX_LIMIT = 500
 ADMIN = "admin"
 DEFAULT_DAILY_LIMIT = 200
 PER_MINUTE_LIMIT = int(os.environ.get("PER_MINUTE_LIMIT", "30"))
+# Anyone may connect without a key (as a limited guest); set to 0 to require keys.
+PUBLIC_ACCESS = os.environ.get("PUBLIC_ACCESS", "1") not in ("0", "false", "no")
+GUEST = "guest"
 
 # Who is calling: "admin" for MCP_API_KEY, otherwise the name of their key.
 current_user: contextvars.ContextVar[str] = contextvars.ContextVar("current_user", default=ADMIN)
@@ -106,7 +116,7 @@ def _codes(item_codes: list[str]) -> list[str]:
 # --------------------------------------------------------------------------- tools
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def data_status() -> dict:
     """When the data was last refreshed, per chain, and how much is stored."""
     runs = query(
@@ -142,7 +152,7 @@ def data_status() -> dict:
                     "so city searches skip them; search by chain instead."}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def list_chains() -> list[dict]:
     """Chains in the database, with their number of stores and products."""
     return query(
@@ -154,7 +164,7 @@ def list_chains() -> list[dict]:
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def find_stores(
     city: str | None = None,
     chain: str | None = None,
@@ -174,7 +184,7 @@ def find_stores(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def search_products(query_text: str, chain: str | None = None, limit: int = 20) -> list[dict]:
     """Search products by name (all words must match; names are in Hebrew) or
     by barcode. One row per item code, with its price range across all stores
@@ -348,7 +358,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def find_products(
     query_text: str,
     city: str | None = None,
@@ -422,7 +432,7 @@ def find_products(
             "results": rows}
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def add_alias(word: str, alias: str) -> dict:
     """Save another name of a search word, for everyone: after
     add_alias("אקסל", "XL") a search for "אקסל" also finds names with "XL".
@@ -433,9 +443,9 @@ def add_alias(word: str, alias: str) -> dict:
     word = word.strip().lower()
     alias = alias.strip()
     if not word or not alias or " " in word or len(word) > 40 or len(alias) > 60:
-        raise ValueError("word must be one word and alias a short text")
+        raise ToolError("word must be one word and alias a short text")
     if word == alias.lower():
-        raise ValueError("word and alias are the same")
+        raise ToolError("word and alias are the same")
     pairs = [(word, alias)]
     if " " not in alias:
         pairs.append((alias.lower(), word))
@@ -446,7 +456,7 @@ def add_alias(word: str, alias: str) -> dict:
     return {"saved": [f"{t} -> {a}" for t, a in pairs]}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def list_aliases(word: str | None = None) -> list[dict]:
     """Saved aliases (other names) used by find_products, optionally for one word."""
     return query(
@@ -457,7 +467,7 @@ def list_aliases(word: str | None = None) -> list[dict]:
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=DELETE)
 def remove_alias(word: str, alias: str) -> dict:
     """Delete a wrong alias (owner's key only), in both directions."""
     _require_admin()
@@ -493,7 +503,7 @@ def _per_unit(agorot: int, size) -> float | None:
     return round(agorot / 100 * 1000 / float(size), 2) if size else None
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def compare_basket(
     items: list[str],
     city: str | None = None,
@@ -530,11 +540,11 @@ def compare_basket(
     `not_found` matched nothing in the area: search them with find_products.
     Shelf prices, without promotions."""
     if not (city or chain or store_ids):
-        raise ValueError("Give a city, chain or store_ids for the basket comparison.")
+        raise ToolError("Give a city, chain or store_ids for the basket comparison.")
     if not items:
-        raise ValueError("items is empty")
+        raise ToolError("items is empty")
     if len(items) > 40:
-        raise ValueError("At most 40 basket lines")
+        raise ToolError("At most 40 basket lines")
     params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
     lines, selects, t_idx, t_size = [], [], [], []
     for i, raw in enumerate(items):
@@ -559,7 +569,7 @@ def compare_basket(
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND {match}""")
     if not selects:
-        raise ValueError("No search words in items")
+        raise ToolError("No search words in items")
     params |= {"t_idx": t_idx, "t_size": t_size}
     rows = query(
         f"""WITH area AS (
@@ -662,7 +672,7 @@ def compare_basket(
             "partial_baskets": partial[:5], "cheapest_per_line": per_line}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def get_prices(
     item_codes: list[str],
     chain: str | None = None,
@@ -686,7 +696,7 @@ def get_prices(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def compare_chains(item_codes: list[str], city: str | None = None) -> list[dict]:
     """Per item and chain: lowest, highest and average price and the number of
     stores, optionally only in one city."""
@@ -702,7 +712,7 @@ def compare_chains(item_codes: list[str], city: str | None = None) -> list[dict]
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def get_store_prices(
     chain: str,
     store_id: int,
@@ -723,7 +733,7 @@ def get_store_prices(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def get_price_history(
     item_code: str,
     chain: str | None = None,
@@ -752,7 +762,7 @@ def get_price_history(
 NOW_IL = "(now() AT TIME ZONE 'Asia/Jerusalem')"
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def get_promotions(
     item_codes: list[str] | None = None,
     query_text: str | None = None,
@@ -834,7 +844,7 @@ def get_promotions(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def get_price_drops(
     days: int = 7,
     chain: str | None = None,
@@ -869,33 +879,45 @@ def get_price_drops(
     )
 
 
-@mcp.tool()
+def _watch_owner() -> str:
+    """Keyless users may share an address (Claude and ChatGPT call from their
+    own servers), so they get no watchlist."""
+    user = current_user.get()
+    if user == GUEST:
+        raise ToolError("The watchlist needs a personal key. Connect with ?key=<your key> "
+                              "(ask the server's owner for one).")
+    return user
+
+
+@mcp.tool(annotations=WRITE)
 def add_to_watchlist(item_code: str, label: str | None = None) -> dict:
-    """Add an item code to your watchlist (each API key has its own)."""
+    """Add an item code to your watchlist (each API key has its own; not
+    available without a key)."""
+    owner = _watch_owner()
     code = _codes([item_code])[0]
     query(
         """INSERT INTO watchlist (owner, item_code, label) VALUES (%(owner)s, %(code)s, %(label)s)
            ON CONFLICT (owner, item_code)
            DO UPDATE SET label = COALESCE(EXCLUDED.label, watchlist.label)""",
-        {"owner": current_user.get(), "code": code, "label": label},
+        {"owner": owner, "code": code, "label": label},
         write=True,
     )
     return {"item_code": code, "label": label, "watching": True}
 
 
-@mcp.tool()
+@mcp.tool(annotations=DELETE)
 def remove_from_watchlist(item_code: str) -> dict:
     """Remove an item code from your watchlist."""
     code = _codes([item_code])[0]
     query(
         "DELETE FROM watchlist WHERE owner = %(owner)s AND item_code = %(code)s",
-        {"owner": current_user.get(), "code": code},
+        {"owner": _watch_owner(), "code": code},
         write=True,
     )
     return {"item_code": code, "watching": False}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dict]:
     """Watched items with today's lowest and highest price, where the lowest
     price is, and the date of the last price change."""
@@ -921,7 +943,7 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
             FROM watchlist w LEFT JOIN sp ON sp.item_code = w.item_code
             WHERE w.owner = %(owner)s
             GROUP BY w.item_code, w.label, w.added_at ORDER BY w.added_at""",
-        {"chain": chain, "city": city, "owner": current_user.get()},
+        {"chain": chain, "city": city, "owner": _watch_owner()},
     )
 
 
@@ -934,17 +956,17 @@ def _hash(key: str) -> str:
 
 def _require_admin() -> None:
     if current_user.get() != ADMIN:
-        raise PermissionError("Only the owner's key (MCP_API_KEY) can manage API keys.")
+        raise ToolError("Only the owner's key (MCP_API_KEY) can manage API keys.")
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def create_api_key(name: str, daily_limit: int = DEFAULT_DAILY_LIMIT) -> dict:
     """Owner only. Create an API key for another person, limited to
     `daily_limit` tool calls a day. The key is shown only once."""
     _require_admin()
     name = name.strip()
     if not name or name == ADMIN:
-        raise ValueError("Choose another name.")
+        raise ToolError("Choose another name.")
     key = "spm_" + secrets.token_urlsafe(24)
     query(
         """INSERT INTO api_keys (key_hash, name, daily_limit) VALUES (%(h)s, %(name)s, %(limit)s)""",
@@ -961,7 +983,7 @@ def create_api_key(name: str, daily_limit: int = DEFAULT_DAILY_LIMIT) -> dict:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def list_api_keys() -> list[dict]:
     """Owner only. API keys with their limit and calls today and in the last 7 days."""
     _require_admin()
@@ -974,7 +996,7 @@ def list_api_keys() -> list[dict]:
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def update_api_key(name: str, daily_limit: int | None = None, active: bool | None = None) -> dict:
     """Owner only. Change a key's daily limit, or turn it off (active=false) or on."""
     _require_admin()
@@ -986,7 +1008,7 @@ def update_api_key(name: str, daily_limit: int | None = None, active: bool | Non
         write=True,
     )
     if not rows:
-        raise ValueError(f"No key named {name!r}.")
+        raise ToolError(f"No key named {name!r}.")
     return rows[0]
 
 
@@ -1005,6 +1027,45 @@ def _count_tool_calls(body: bytes) -> int:
         return 0
     messages = payload if isinstance(payload, list) else [payload]
     return sum(1 for m in messages if isinstance(m, dict) and m.get("method") == "tools/call")
+
+
+# Keyless callers. Claude, ChatGPT and other web apps call from their own
+# servers, so many people can share one IP address: the per-address limits are
+# generous, and a total for all keyless calls protects the database.
+PUBLIC_DAILY_LIMIT = int(os.environ.get("PUBLIC_DAILY_LIMIT", "1000"))
+PUBLIC_TOTAL_DAILY_LIMIT = int(os.environ.get("PUBLIC_TOTAL_DAILY_LIMIT", "10000"))
+PUBLIC_PER_MINUTE_LIMIT = int(os.environ.get("PUBLIC_PER_MINUTE_LIMIT", "120"))
+GUESTS_TOTAL = "guests-total"
+
+
+def _charge_guest(ip_hash: str, calls: int) -> str | None:
+    """Count the calls of a keyless caller, per IP address and in total.
+    Returns an error."""
+    if calls == 0:
+        return None
+    with connect() as conn:
+        used = {}
+        for key in (ip_hash, GUESTS_TOTAL):
+            used[key] = conn.execute(
+                """INSERT INTO api_usage (key_hash, day, calls) VALUES (%s, current_date, %s)
+                   ON CONFLICT (key_hash, day) DO UPDATE SET calls = api_usage.calls + EXCLUDED.calls
+                   RETURNING calls""",
+                (key, calls),
+            ).fetchone()[0]
+        if used[ip_hash] > PUBLIC_DAILY_LIMIT or used[GUESTS_TOTAL] > PUBLIC_TOTAL_DAILY_LIMIT:
+            conn.rollback()
+            return ("the daily limit for use without a key was reached, try again tomorrow "
+                    "or ask the server's owner for a personal key")
+        conn.commit()
+    return None
+
+
+def _client_ip(request: Request) -> str:
+    # Render (and most hosts) put the caller's address first in X-Forwarded-For.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
 
 def _charge(key_hash: str, calls: int) -> tuple[str | None, str | None]:
@@ -1037,10 +1098,15 @@ class ApiKeyMiddleware:
     The key is accepted as "Authorization: Bearer <key>", "X-API-Key: <key>"
     or ?key=<key>.
 
-    MCP_API_KEY is the owner's key: no limits. Keys created with create_api_key
-    are limited per day (tool calls) and per minute (requests). The key is sent
-    as a Bearer token or as ?key=... in the URL. Without MCP_API_KEY set, the
-    server is open (local development).
+    MCP_API_KEY is the owner's key: no limits, and the only key for the admin
+    tools. Keys created with create_api_key are limited per day (tool calls)
+    and per minute (requests). Without a key the server is open to anyone
+    (PUBLIC_ACCESS, default on) as a guest: limits per IP address
+    (PUBLIC_DAILY_LIMIT tool calls a day, PUBLIC_PER_MINUTE_LIMIT requests a
+    minute) and in total (PUBLIC_TOTAL_DAILY_LIMIT), no watchlist and no
+    admin tools. A wrong key is refused, so typos show.
+    Without MCP_API_KEY set, the server is open with no limits (local
+    development).
     """
 
     def __init__(self, app, api_key: str | None):
@@ -1048,12 +1114,12 @@ class ApiKeyMiddleware:
         self.api_key = api_key
         self.recent: dict[str, deque] = defaultdict(deque)
 
-    def _too_fast(self, key_hash: str) -> bool:
+    def _too_fast(self, key_hash: str, limit: int | None = None) -> bool:
         now = time.monotonic()
         window = self.recent[key_hash]
         while window and now - window[0] > 60:
             window.popleft()
-        if len(window) >= PER_MINUTE_LIMIT:
+        if len(window) >= (limit or PER_MINUTE_LIMIT):
             return True
         window.append(now)
         return False
@@ -1088,6 +1154,17 @@ class ApiKeyMiddleware:
             if error:
                 status = 401 if user is None else 429
                 return await _error(scope, receive, send, status, error)
+            receive = _replay(body)
+        elif PUBLIC_ACCESS:
+            ip_hash = _hash("guest:" + _client_ip(request))
+            user = GUEST
+            if self._too_fast(ip_hash, PUBLIC_PER_MINUTE_LIMIT):
+                return await _error(scope, receive, send, 429,
+                                    f"more than {PUBLIC_PER_MINUTE_LIMIT} requests a minute")
+            body = await request.body() if scope.get("method") == "POST" else b""
+            error = await to_thread.run_sync(_charge_guest, ip_hash, _count_tool_calls(body))
+            if error:
+                return await _error(scope, receive, send, 429, error)
             receive = _replay(body)
         else:
             user = None
