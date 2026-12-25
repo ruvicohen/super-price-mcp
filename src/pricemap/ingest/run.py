@@ -226,6 +226,11 @@ def pack_chain(price_files: dict[int, Path]) -> tuple[str | None, dict[str, Pack
         if store_id in stores_seen:
             continue
         chain_id = chain_id or parsed.chain_id
+        if not parsed.items:
+            # An empty file is a publishing glitch, not a store that sells
+            # nothing: keep the store's previous prices (as with no file).
+            log.warning("store %s: price file %s has no items", store_id, path.name)
+            continue
         stores_seen.add(store_id)
         seen_here: set[str] = set()
         for row in parsed.items:
