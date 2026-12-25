@@ -142,6 +142,51 @@ def pick_latest(folder: Path, kind_wanted: str = "pricefull"):
 _CITIES: dict[int, str] | None = None
 
 
+NO_CITY = {"", "לא רשום", "unknown", "לא ידוע"}
+CITY_ABBREVIATIONS = {
+    'ת"א': "תל אביב - יפו", 'פ"ת': "פתח תקווה", 'ב"ש': "באר שבע", 'ראשל"צ': "ראשון לציון",
+    'ראש"לצ': "ראשון לציון", 'כ"ס': "כפר סבא", "ק.גת": "קרית גת", 'ר"ג': "רמת גן",
+    'ק"ש': "קרית שמונה", 'נס"צ': "נס ציונה", 'ק"א': "קרית אתא", 'ק"ג': "קרית גת",
+}
+_CITY_NAMES: list[tuple[str, str]] | None = None
+
+
+def store_city(city: str | None, name: str | None, address: str | None) -> str | None:
+    """The store's city; when the file gives none, a known city named in the
+    store's name ("משנת יוסף חריש" -> "חריש"). Addresses are not used: their
+    street names are often place names ("ספיר 1")."""
+    city = city_name(city)
+    if city and city.strip() not in NO_CITY:
+        return city
+    global _CITY_NAMES
+    if _CITY_NAMES is None:
+        city_name("0")  # loads the list
+        # Also the short form people write: "תל אביב" for "תל אביב - יפו",
+        # "מודיעין" for "מודיעין-מכבים-רעות".
+        forms: dict[str, str] = {}
+        for full in (_CITIES or {}).values():
+            if full in NO_CITY:
+                continue
+            for form in (full, full.split(" - ")[0], full.split("-")[0]):
+                form = form.replace("-", " ").strip()
+                if len(form) >= 3:
+                    forms.setdefault(form, full)
+        for short, full in CITY_ABBREVIATIONS.items():
+            forms[short] = full
+        _CITY_NAMES = sorted(forms.items(), key=lambda kv: len(kv[0]), reverse=True)
+    text = " " + re.sub(r"[-,()\[\]/]", " ", name or "") + " "
+    # The city usually ends the name ("..., שד' לכיש 181 ק.גת"): take the
+    # match that ends last, the longest one on a tie.
+    best = None
+    for form, full in _CITY_NAMES:
+        at = text.rfind(f" {form} ")
+        if at >= 0:
+            key = (at + len(form), len(form))
+            if best is None or key > best[0]:
+                best = (key, full)
+    return best[1] if best else city
+
+
 def city_name(value: str | None) -> str | None:
     """Some chains publish the CBS locality code instead of the city name."""
     global _CITIES
@@ -253,7 +298,8 @@ def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, store
                VALUES (%s, %s, %s, %s, %s, %s, %s, now())
                ON CONFLICT (chain_id, store_id) DO UPDATE """ + on_conflict,
             [
-                (chain_id, s.store_id, s.name, s.sub_chain, s.address, city_name(s.city), s.zip_code)
+                (chain_id, s.store_id, s.name, s.sub_chain, s.address,
+                 store_city(s.city, s.name, s.address), s.zip_code)
                 for s in stores
             ],
         )

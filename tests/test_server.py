@@ -35,6 +35,7 @@ def test_tools(loaded):
     assert {c["scraper"] for c in app.list_chains()} == {"SHUFERSAL", "RAMI_LEVY"}
     assert len(app.find_stores(city="ירושלים")) == 2
     assert len(app.find_stores(chain="SHUFERSAL")) == 2
+    assert len(app.find_stores(chain="יש חסד")) == 2  # a common name of the chain
 
     found = app.search_products("חלב טרה")
     assert found[0]["item_code"] == "7290004131074"
@@ -137,3 +138,11 @@ def test_seed_stores_when_chain_publishes_none(tmp_path):
             shutil.copy(f, tmp_path / f.name)
     summary = ingest_chain(None, "RAMI_LEVY", tmp_path, date.today())
     assert summary["stores"] > 60  # the saved list of Rami Levy stores
+
+
+def test_store_city_from_name():
+    from pricemap.ingest.run import store_city
+
+    assert store_city("לא רשום", "משנת יוסף חריש", "ספיר 1") == "חריש"
+    assert store_city(None, "סניף תל אביב", None) == "תל אביב - יפו"
+    assert store_city("3000", "x", None) == "ירושלים"

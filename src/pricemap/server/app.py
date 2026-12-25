@@ -82,6 +82,8 @@ def _clean(value: Any) -> Any:
 
 
 def query(sql: str, params: dict | None = None, write: bool = False) -> list[dict]:
+    if params is not None and "chain" in params:
+        params = params | {"chain_scrapers": _chains_named(params["chain"])}
     with psycopg.connect(database_url(), row_factory=dict_row, connect_timeout=15) as conn:
         with conn.cursor() as cur:
             cur.execute(sql, params or {})
@@ -95,8 +97,56 @@ def _limit(limit: int) -> int:
     return max(1, min(int(limit), MAX_LIMIT))
 
 
+# Common names people use for a chain ("משנת יוסף" for "קי טי יבוא ושווק").
+CHAIN_ALIASES = {
+    "SHUFERSAL": "שופרסל יש חסד דיל אקספרס",
+    "RAMI_LEVY": "רמי לוי",
+    "YOHANANOF": "יוחננוף",
+    "OSHER_AD": "אושר עד",
+    "VICTORY_NEW_SOURCE": "ויקטורי",
+    "VICTORY": "ויקטורי",
+    "HAZI_HINAM": "חצי חינם",
+    "NETIV_HASED": "נתיב החסד סופר חסד שירה מרקט",
+    "TIV_TAAM": "טיב טעם",
+    "SUPER_SAPIR": "ראי מרקט סופר ספיר נטו",
+    "YAYNO_BITAN_AND_CARREFOUR": "קרפור יינות ביתן",
+    "CITY_MARKET_SHOPS": "סיטי מרקט",
+    "CITY_MARKET_KIRYATGAT": "סיטי מרקט קרית גת",
+    "KING_STORE": "קינג סטור",
+    "ZOL_VEBEGADOL": "זול ובגדול",
+    "GOOD_PHARM": "גוד פארם",
+    "WOLT": "וולט מרקט",
+    "DOR_ALON": "דור אלון אלונית",
+    "SALACH_DABACH": "סאלח דבאח",
+    "FRESH_MARKET_AND_SUPER_DOSH": "פרש מרקט סופר דוש",
+    "BAREKET": "סופר ברקת",
+    "MAAYAN_2000": "מעיין אלפיים 2000",
+    "SHUK_AHIR": "שוק העיר",
+    "SHEFA_BARCART_ASHEM": "שפע ברכת השם",
+    "KESHET": "קשת טעמים",
+    "POLIZER": "פוליצר",
+    "SUPER_YUDA": "סופר יודה",
+    "MAHSANI_ASHUK_NEW_SOURCE": "מחסני השוק",
+    "HET_COHEN_NEW_SOURCE": "ח. כהן ח כהן",
+    "SUPER_PHARM": "סופר פארם",
+    "YELLOW": "יילו פז",
+    "STOP_MARKET": "סטופ מרקט",
+    "MESHMAT_YOSEF_1": "משנת יוסף קיי טי קיטי",
+    "MESHMAT_YOSEF_2": "משנת יוסף קיי טי קיטי",
+}
+
+
+def _chains_named(text: str | None) -> list[str]:
+    """Scrapers whose common names contain the text."""
+    if not text:
+        return []
+    text = text.strip()
+    return [k for k, v in CHAIN_ALIASES.items() if text in v]
+
+
 CHAIN_FILTER = """(%(chain)s::text IS NULL OR c.chain_id = %(chain)s OR c.scraper ILIKE %(chain)s
-                   OR c.name ILIKE '%%' || %(chain)s || '%%')"""
+                   OR c.name ILIKE '%%' || %(chain)s || '%%'
+                   OR c.scraper = ANY(%(chain_scrapers)s::text[]))"""
 CITY_FILTER = "(%(city)s::text IS NULL OR s.city ILIKE '%%' || %(city)s || '%%')"
 STORE_FILTER = "(%(store_ids)s::int[] IS NULL OR x.store_id = ANY(%(store_ids)s))"
 
