@@ -3,6 +3,9 @@
 An MCP server that returns supermarket shelf prices in Israel, so an agent
 (Claude or any MCP client) can track the products you care about.
 
+Website with examples and connection guides (Hebrew): `docs/index.html`, meant for GitHub Pages at
+https://ruvicohen.github.io/super-price-mcp/
+
 The data comes from the files every chain must publish under the price
 transparency law (the chain links listed by the Consumer Protection and Fair
 Trade Authority). A daily job downloads them and updates Postgres; the MCP

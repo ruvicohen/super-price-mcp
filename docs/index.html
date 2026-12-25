@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Super Price Mcp</title>
+<meta name="claude:search" content="Hebrew website for Super Price Mcp, a connector that gives AI assistants Israeli supermarket prices. Shows what you can ask, has a prompt to copy, step-by-step connection guides for Claude, ChatGPT and Gemini, and common questions. Rounded friendly landing page with a drawn supermarket shelf. Also known as a setup guide.">
+<meta name="description" content="מחירי הסופרים בישראל ישירות מתוך Claude, ChatGPT או Gemini: מה אפשר לשאול ואיך מחברים.">
+<meta property="og:title" content="Super Price Mcp">
+<meta property="og:description" content="מחירי הסופרים בישראל ישירות מתוך Claude, ChatGPT או Gemini: מה אפשר לשאול ואיך מחברים.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#14181a);--ink:light-dark(#353030,#f4f1f0);--soft:light-dark(#5f5858,#bdb5b3);--rule:light-dark(#dcdfe0,#3a4143);--head:light-dark(#033841,#a9e3ec);
+--card:light-dark(#fff,#1f2527);--hero:light-dark(#ffe277,#55470d);--a:light-dark(#f4f9fa,#1b2325);--b:light-dark(#ffe4d6,#40291a);--c:light-dark(#dff3ff,#1b2d45);
+--main:light-dark(#353030,#f4f1f0);--onmain:light-dark(#fff,#241f1f);--deep:#0f2b30}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Rubik,Arial,sans-serif;overflow-x:clip}
+h1,h2,h3,p,ol,ul{margin:0}
+h1{font-size:clamp(34px,5.4vw,52px);line-height:1.1;font-weight:700;text-wrap:balance}
+h2{font-size:clamp(27px,3.6vw,38px);line-height:1.2;font-weight:700;text-wrap:balance}
+h2{color:var(--head)}
+h3{font-size:clamp(22px,2.4vw,28px);line-height:1.3;font-weight:700}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--main);outline-offset:3px}
+bdi,code,pre{direction:ltr;unicode-bidi:isolate}
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.band{padding:clamp(40px,6vw,80px) max(5vw,16px)}.in{max-width:1160px;margin:auto}
+.mid{text-align:center;max-width:720px;margin:0 auto clamp(24px,3vw,40px);display:grid;gap:10px}
+.soft{color:var(--soft)}small,.note{font-size:14px;color:var(--soft)}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:10px 26px;border:0;border-radius:99px;font:500 17px/1.3 Rubik,Arial,sans-serif;cursor:pointer;text-decoration:none;background:var(--main);color:var(--onmain)}
+.btn.line{background:none;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
+
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 24px;padding:12px max(5vw,16px);font-weight:500}
+nav b{font-size:20px;margin-inline-end:auto}nav a{padding:10px 0;text-decoration:none}nav a:hover{text-decoration:underline}
+
+.hero{text-align:center;background:linear-gradient(to top,var(--bg) 12%,transparent 60%),linear-gradient(to right,light-dark(#35303017,#ffffff12) 1px,transparent 1px) 50% 0/32px 32px,linear-gradient(light-dark(#35303017,#ffffff12) 1px,transparent 1px) 0 0/32px 32px}
+.top{padding:clamp(32px,5vw,64px) 20px clamp(16px,2vw,24px);max-width:860px;margin:auto;display:grid;gap:16px;justify-items:center}
+.top p{font-size:clamp(18px,2.1vw,21px);max-width:36em;text-wrap:balance}
+.act{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.shelf,.tags{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(4px,1.4vw,18px);max-width:980px;margin:auto;padding-inline:max(2vw,8px)}
+.shelf{align-items:end}.shelf svg{display:block;width:100%;height:clamp(110px,20vw,215px)}
+.rail{background:var(--deep);padding:12px 0 10px;max-width:1160px;width:calc(100% - 24px);margin:auto;border-radius:24px}
+.tags div{background:#fff;color:#17211d;border-radius:10px;padding:7px 3px 8px;font-size:clamp(13px,1.5vw,15px);line-height:1.25}
+.price{font-weight:700;direction:ltr;unicode-bidi:isolate;white-space:nowrap}
+.tags .price{display:block;font-size:clamp(18px,3vw,30px);line-height:1.15}
+.rail p{color:#fff;font-size:14px;margin-top:8px;padding-inline:16px}
+
+.cards{display:grid;gap:32px}
+.cards article{border:1px solid var(--rule);border-radius:24px;background:var(--a);padding:clamp(12px,2.4vw,32px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,4vw,64px);align-items:center}
+.cards article:nth-child(even) .mock{order:-1}
+.cards .say{display:grid;gap:12px;max-width:440px;margin-inline:auto}
+.mock{border-radius:24px;color:#353030;min-height:380px;padding:clamp(16px,3vw,34px);display:flex;flex-direction:column;justify-content:space-between;gap:22px}
+.cards article:nth-child(1) .mock{background:radial-gradient(circle at 85% 0,#5ba7ea,transparent 55%),linear-gradient(#98d9ff 60%,#4291d4)}
+.cards article:nth-child(2) .mock{background:radial-gradient(circle at 20% 35%,#ffcdb4,transparent 55%),#ffe4d6}
+.cards article:nth-child(3) .mock{background:radial-gradient(circle at 75% 5%,#2e9d6e,transparent 50%),linear-gradient(#46c790 62%,#1b6a50)}
+.ans{background:#ffffffd9;border-radius:14px;padding:4px 18px;margin-inline-start:12%;font-size:16px}
+.ans small{color:#5a5353}
+.ans div{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;line-height:1.35}
+.ans div+div{border-top:1px solid #35303022}.ans .price{font-size:20px}.ans small{display:block}
+.ask{background:#fff;border-radius:12px;padding:14px 18px;margin-inline-end:14%;font-size:16px;line-height:1.45;display:grid;gap:12px;box-shadow:0 8px 22px #0f2b3024}
+.ask::after{content:"\2191";justify-self:end;width:28px;height:28px;border-radius:50%;background:#353030;color:#fff;display:grid;place-items:center;font-size:16px;line-height:1}
+.mid+.cards+.note{text-align:center;margin-top:18px}
+
+.prompt{background:radial-gradient(ellipse 46% 42% at 50% 68%,light-dark(#c4d3f9,#2c3a66),transparent),radial-gradient(ellipse 34% 34% at 50% 34%,light-dark(#e6dcfa,#3a2f58),transparent)}
+.prompt blockquote{margin:0 auto;max-width:1040px;background:var(--card);border-radius:18px;box-shadow:0 0 0 9px light-dark(#eeeeee8c,#ffffff14);padding:clamp(20px,3vw,36px);display:grid;gap:22px;font-size:18px}
+.prompt button{justify-self:end;background:none;color:var(--ink);border-radius:12px;box-shadow:inset 0 0 0 1.5px var(--rule);font-weight:700}
+[role=tablist]{display:flex;justify-content:center;gap:6px;background:var(--a);border-radius:99px;padding:6px;width:max-content;max-width:100%;margin:0 auto 24px}
+[role=tab]{background:none;color:var(--ink);padding:10px clamp(14px,4vw,34px)}
+[role=tablist]{border:1px solid var(--rule)}[role=tab][aria-selected=true]{background:var(--main);color:var(--onmain)}
+.panel{border:1px solid var(--rule);background:var(--card);border-radius:28px;padding:clamp(20px,3vw,36px)}
+.panel[hidden]{display:none}
+.panel>p:first-child{max-width:68ch}
+.warn{background:var(--b);border-radius:16px;padding:14px 18px;margin-top:16px}
+.url{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--c);border-radius:20px;padding:12px 16px;margin:18px 0 26px}
+.url code{flex:1 1 250px;font-size:clamp(15px,2vw,18px);font-weight:600;text-align:left}
+.steps{list-style:none;padding:0;counter-reset:s;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px}
+.steps li{counter-increment:s}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--hero);font-weight:700;font-size:20px;margin-bottom:10px}
+.steps h3{font-size:18px;margin-bottom:4px}.steps p{font-size:16px;color:var(--soft)}
+.extra{margin-top:22px;border-top:1px solid var(--rule);padding-top:16px;display:grid;gap:10px;justify-items:start;font-size:16px}
+pre{margin:0;width:100%;overflow-x:auto;background:var(--deep);color:#fff;padding:14px 16px;border-radius:14px;text-align:left;font-size:14px}
+
+.qs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.qs button{justify-content:space-between;gap:14px;text-align:start;border-radius:18px;background:var(--card);color:var(--ink);font-weight:400;font-size:16.5px;padding:14px 18px;box-shadow:inset 0 0 0 1px var(--rule)}
+.qs button:hover{box-shadow:inset 0 0 0 2px var(--main)}.qs button span:last-child{flex:none;color:var(--main);font-weight:500}
+
+.faq{max-width:820px;margin:auto}
+details{border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;font-weight:700;font-size:clamp(18px,1.8vw,21px);padding:18px 0;list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center}
+summary::-webkit-details-marker{display:none}summary::after{content:"+";font-size:26px;line-height:1;color:var(--main)}details[open] summary::after{content:"\2212"}
+details p{padding-bottom:18px;color:var(--soft);max-width:68ch}
+.pills{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;list-style:none;padding:0}
+.pills li{background:var(--c);border-radius:99px;padding:7px 16px;font-size:16px}
+footer{background:var(--deep);color:#fff;font-size:15px}
+footer .in{display:flex;flex-wrap:wrap;gap:8px 28px;justify-content:space-between}footer.band{padding-block:28px}
+@media(max-width:860px){.cards article{grid-template-columns:minmax(0,1fr)}.cards article .mock{order:0!important;min-height:0}.cards .say{max-width:none;margin:8px 8px 0}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){nav a{display:none}.qs,.steps{grid-template-columns:minmax(0,1fr)}.steps li{display:grid;grid-template-columns:58px minmax(0,1fr)}.steps li::before{grid-row:1/3}.ans,.ask{margin-inline:0}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<nav aria-label="ניווט"><b><bdi>Super Price Mcp</bdi></b><a href="#how">איך זה עובד</a><a href="#connect">מדריכי חיבור</a><a href="#faq">שאלות נפוצות</a></nav>
+<header class="hero">
+  <div class="top">
+    <h1>מחירי הסופרים בישראל, ישירות מתוך ה-AI שלך</h1>
+    <p>מחברים את <bdi>Super Price Mcp</bdi> ל-<bdi>Claude</bdi>, ל-<bdi>ChatGPT</bdi> או ל-<bdi>Gemini</bdi>, ושואלים בעברית איפה הסל שלכם הכי זול. בלי הרשמה ובלי סיסמה.</p>
+    <div class="act"><a class="btn" href="#connect">לחיבור</a><a class="btn line" href="#how">איך זה עובד</a></div>
+  </div>
+  <div class="shelf" aria-hidden="true">
+    <svg viewBox="0 0 160 250" preserveAspectRatio="xMidYMax meet"><path d="M35 78 58 40h52l21 38v172H35z" fill="#fff"/><path d="M103 78h28v172h-28z" fill="#cfdcec"/><path d="M58 22h52v20H58z" fill="#e9f0f8"/><path d="M103 78 110 42l21 36z" fill="#b5c7dd"/><path d="M35 150q34-26 68 0v100H35z" fill="#2f73c9"/><path d="M103 150l28-8v108h-28z" fill="#1f569c"/><text x="69" y="122" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="30" fill="#1f569c">חלב</text><text x="69" y="212" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="32" fill="#fff">3%</text></svg>
+    <svg viewBox="0 0 160 250" preserveAspectRatio="xMidYMax meet"><path d="M22 150h116l-12 100H34z" fill="#fff"/><path d="M108 150h30l-12 100h-22z" fill="#dbe3da"/><path d="M27 188h106l-5 38H32z" fill="#2f9a55"/><path d="M107 188h26l-5 38h-22z" fill="#1f7a40"/><rect x="15" y="136" width="130" height="17" rx="5" fill="#2f9a55"/><rect x="15" y="136" width="130" height="6" rx="3" fill="#62bd80"/><text x="76" y="217" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="27" fill="#fff">קוטג'</text></svg>
+    <svg viewBox="0 0 160 250" preserveAspectRatio="xMidYMax meet"><path d="M66 34h28v26q0 14 14 26 14 12 14 32v124q0 8-8 8H46q-8 0-8-8V118q0-20 14-32 14-12 14-26z" fill="#f2a900"/><path d="M94 60q0 14 14 26 14 12 14 32v124q0 8-8 8h-14V118q0-30-14-46z" fill="#d18a00"/><path d="M50 118q0-14 9-22v140h-9z" fill="#ffd468"/><rect x="61" y="10" width="38" height="26" rx="4" fill="#cf1f26"/><path d="M86 10h9q4 0 4 4v18q0 4-4 4h-9z" fill="#a3151b"/><path d="M38 140h84v66H38z" fill="#fff"/><path d="M100 140h22v66h-22z" fill="#eadfca"/><text x="78" y="170" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="23" fill="#211c15">שמן</text><text x="78" y="193" text-anchor="middle" font-family="Rubik,Arial" font-weight="500" font-size="18" fill="#211c15">קנולה</text></svg>
+    <svg viewBox="0 0 160 250" preserveAspectRatio="xMidYMax meet"><path d="M24 98q56-14 112 0 8 76 0 152H24q-8-76 0-152z" fill="#f7efdc"/><path d="M112 95q14 1 24 3 8 76 0 152h-24q10-80 0-155z" fill="#d9ccae"/><path d="M30 82h100l6 18q-56-14-112 0z" fill="#8c4a24"/><ellipse cx="74" cy="176" rx="42" ry="44" fill="#8c4a24"/><text x="74" y="186" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="30" fill="#fff">אורז</text></svg>
+    <svg viewBox="0 0 160 250" preserveAspectRatio="xMidYMax meet"><path d="M26 92h108l-6 14q10 66 0 130l6 14H26l6-14q-10-64 0-130z" fill="#e8622c"/><path d="M110 92h24l-6 14q10 66 0 130l6 14h-24q8-80 0-158z" fill="#b84415"/><path d="M26 92h108l-6 14H32zM32 236h96l6 14H26z" fill="#ffe08a"/><g fill="#f0b45a" stroke="#c07e27" stroke-width="2"><rect x="44" y="186" width="42" height="16" rx="8" transform="rotate(-18 65 194)"/><rect x="66" y="204" width="42" height="16" rx="8" transform="rotate(14 87 212)"/><rect x="74" y="176" width="38" height="16" rx="8" transform="rotate(32 93 184)"/></g><text x="76" y="150" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="28" fill="#fff">חטיף</text></svg>
+  </div>
+  <div class="rail"><div class="tags">
+    <div><span class="price">₪7.10</span>חלב 3%, ליטר</div>
+    <div><span class="price">₪5.90</span>קוטג', 250 ג'</div>
+    <div><span class="price">₪8.90</span>שמן קנולה, ליטר</div>
+    <div><span class="price">₪5.90</span>אורז, ק"ג</div>
+    <div><span class="price">₪4.00</span>במבה, 80 ג'</div>
+  </div><p>מחירי מדף ברמי לוי פתח תקווה, לפי נתוני 24.12.2026</p></div>
+</header>
+
+<main>
+<section class="band" id="how"><div class="in">
+  <div class="mid"><h2>שואלים שאלה, מקבלים סניף ומחיר</h2><p class="soft">ה-AI שולף את המחירים מהמאגר ועונה לכם בשיחה.</p></div>
+  <div class="cards">
+    <article><div class="say"><h3>למצוא איפה הסל הכי זול</h3><p>השוואה של כל הסל בין הסניפים בעיר, באותם גדלי אריזה. סניף שחסר בו מוצר לא נכנס לדירוג.</p></div>
+      <div class="mock"><div class="ans"><div><span>רמי לוי<small>הסיבים 37</small></span><span class="price">₪31.80</span></div><div><span>שופרסל יש חסד<small>בארות יצחק</small></span><span class="price">₪32.31</span></div><div><span>שופרסל דיל<small>יצחק רבין 17</small></span><span class="price">₪34.21</span></div></div><p class="ask">איפה הכי זול בפתח תקווה לקנות חלב, קוטג', שמן קנולה, אורז ובמבה?</p></div></article>
+    <article><div class="say"><h3>לבדוק מחיר של כל מוצר</h3><p>המחיר בכל סניף ובכל רשת, מחיר לליטר או לקילו, ומתי המחיר השתנה.</p></div>
+      <div class="mock"><div class="ans"><div><span>חלב 3%, ליטר<small>אושר עד סגולה</small></span><span class="price">₪6.30</span></div><div><span>שמן קנולה, ליטר<small>שופרסל יש, רוטשילד</small></span><span class="price">₪7.90</span></div><div><span>במבה, 80 גרם<small>אושר עד סגולה</small></span><span class="price">₪3.90</span></div></div><p class="ask">ואיפה כל מוצר הכי זול בנפרד?</p></div></article>
+    <article><div class="say"><h3>לתפוס מבצעים והוזלות</h3><p>מה במבצע היום, כמה חוסכים מול המחיר הרגיל, ואם צריך כרטיס מועדון.</p></div>
+      <div class="mock"><div class="ans"><div><span>4 אריזות <bdi>de caffe</bdi><small>10 קפסולות באריזה</small></span><span class="price">₪50</span></div><div><span>המחיר בלי מבצע</span><span class="price">₪87.60</span></div><div><span>לכל הלקוחות, בסניפים המשתתפים</span><span>עד 1.1</span></div></div><p class="ask">יש מבצע על קפסולות קפה בשופרסל?</p></div></article>
+  </div>
+  <p class="note">הדוגמאות מבוססות על נתונים אמיתיים מ-24.12.2026. המחירים משתנים, אז שאלו שוב לפני הקנייה.</p>
+</div></section>
+
+<section class="band prompt"><div class="in">
+  <div class="mid"><h2>תנו ל-AI להדריך אתכם בחיבור</h2><p class="soft">מעתיקים את הפרומפט ומדביקים אותו ב-<bdi>Claude</bdi>, ב-<bdi>ChatGPT</bdi> או ב-<bdi>Gemini</bdi>. מעדיפים לעשות לבד? המדריכים נמצאים מיד בהמשך.</p></div>
+  <blockquote><p id="pr">הסבר לי צעד אחר צעד, בעברית פשוטה, איך להוסיף אצלך מחבר (שרת MCP מרוחק) בשם Super Price Mcp בכתובת https://super-price-map-mcp.onrender.com/mcp. השרת לא דורש הרשמה, סיסמה או מפתח. אם החשבון שלי לא תומך בזה, אמור לי. אחרי החיבור, הצע לי שאלה ראשונה על מחירים בסופר.</p><button data-copy="#pr" id="copy-pr">העתקת הפרומפט</button></blockquote>
+</div></section>
+
+<section class="band" id="connect"><div class="in">
+  <div class="mid"><h2>מדריכי חיבור</h2><p class="soft">בוחרים את הכלי שלכם. הכתובת זהה בכולם.</p></div>
+  <div role="tablist" aria-label="בחירת כלי">
+    <button role="tab" id="t-claude" aria-controls="claude" aria-selected="true"><bdi>Claude</bdi></button>
+    <button role="tab" id="t-chatgpt" aria-controls="chatgpt" aria-selected="false" tabindex="-1"><bdi>ChatGPT</bdi></button>
+    <button role="tab" id="t-gemini" aria-controls="gemini" aria-selected="false" tabindex="-1"><bdi>Gemini</bdi></button>
+  </div>
+
+  <div class="panel" role="tabpanel" id="claude" aria-labelledby="t-claude">
+    <p><b>עובד בכל התוכניות, גם בחינמית.</b> בתוכנית החינמית אפשר להוסיף מחבר אישי אחד.</p>
+    <div class="url"><code id="u1">https://super-price-map-mcp.onrender.com/mcp</code><button data-copy="#u1" id="copy-u1">העתקת הכתובת</button></div>
+    <ol class="steps">
+      <li><h3>פותחים את המחברים</h3><p>נכנסים בקלוד אל <a href="https://claude.ai/customize/connectors"><bdi>Customize &gt; Connectors</bdi></a>.</p></li>
+      <li><h3>מוסיפים מחבר</h3><p>לוחצים <bdi>Add custom connector</bdi> (לפעמים הוא מופיע תחת <bdi>Add</bdi>) ומדביקים את הכתובת.</p></li>
+      <li><h3>בוחרים בלי כניסה</h3><p>אם מופיעה שאלה על אופן הכניסה, בוחרים <bdi>No sign-in</bdi>. לוחצים <bdi>Add</bdi>.</p></li>
+      <li><h3>שואלים</h3><p>פותחים שיחה חדשה. בכפתור <bdi>+</bdi> תחת <bdi>Connectors</bdi> מוודאים שהמחבר פעיל, ושואלים.</p></li>
+    </ol>
+    <div class="extra"><p><b>בטלפון:</b> מחבר שהוספתם לחשבון זמין גם באפליקציה.</p><p><b>בחשבון ארגוני:</b> בעל הארגון מוסיף את הכתובת תחת <bdi>Organization settings &gt; Connectors</bdi>, ואז כל אחד לוחץ <bdi>Connect</bdi>.</p><p><b>ב-<bdi>Claude Code</bdi>:</b> מריצים את הפקודה הזאת.</p><pre id="cc">claude mcp add --transport http super-price https://super-price-map-mcp.onrender.com/mcp</pre><button class="btn line" data-copy="#cc" id="copy-cc" style="color:var(--ink)">העתקת הפקודה</button></div>
+  </div>
+
+  <div class="panel" role="tabpanel" id="chatgpt" aria-labelledby="t-chatgpt" hidden>
+    <p><b>החיבור נעשה רק מהאתר של ChatGPT בדפדפן, ולא מהאפליקציה בטלפון.</b></p>
+    <p class="warn">לפי OpenAI, האפשרות זמינה בתוכניות <bdi>Business</bdi>, <bdi>Enterprise</bdi> ו-<bdi>Edu</bdi>, ובתוכנית <bdi>Pro</bdi> לקריאת נתונים בלבד. תוכניות <bdi>Free</bdi> ו-<bdi>Plus</bdi> לא מופיעות ברשימה. אם הכפתור בשלב 2 לא מופיע אצלכם, החשבון עדיין לא תומך.</p>
+    <div class="url"><code id="u2">https://super-price-map-mcp.onrender.com/mcp</code><button data-copy="#u2" id="copy-u2">העתקת הכתובת</button></div>
+    <ol class="steps">
+      <li><h3>פותחים את התוספים</h3><p>נכנסים בדפדפן אל <a href="https://chatgpt.com/plugins"><bdi>chatgpt.com/plugins</bdi></a>.</p></li>
+      <li><h3>מוסיפים שרת</h3><p>לוחצים על כפתור הפלוס ובוחרים <bdi>Add custom MCP server</bdi>.</p></li>
+      <li><h3>ממלאים את הפרטים</h3><p>שם: <bdi>Super Price Mcp</bdi>. תחת <bdi>Server URL</bdi> מדביקים את הכתובת, ובאימות בוחרים <bdi>No authentication</bdi>.</p></li>
+      <li><h3>יוצרים ושואלים</h3><p>מאשרים <bdi>I understand and want to continue</bdi>, לוחצים <bdi>Create as a plugin</bdi> ומתקינים. בשיחה חדשה מקלידים <bdi>@</bdi>, בוחרים את התוסף ושואלים.</p></li>
+    </ol>
+    <div class="extra"><p><b>בחשבון ארגוני:</b> ייתכן שמנהל הסביבה צריך להוסיף את השרת או לתת לכם הרשאה.</p><p><b>בקשת אישור:</b> ייתכן ש-ChatGPT יבקש אישור לפני שהוא פונה לשרת. בדקו מה הוא שולח ואשרו.</p><p class="note">לפי <a href="https://developers.openai.com/api/docs/guides/custom-mcp-server">המדריך של OpenAI</a> ו<a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt">מרכז העזרה</a>, נבדק בדצמבר 2026.</p></div>
+  </div>
+
+  <div class="panel" role="tabpanel" id="gemini" aria-labelledby="t-gemini" hidden>
+    <p><b>החיבור נעשה מהאתר של Gemini, עם חשבון Google פרטי.</b></p>
+    <p class="warn">בינתיים Google מגבילה את האפשרות למשתמשים בני 18 ומעלה בארצות הברית, עם Gemini באנגלית, ולכן ייתכן שהיא לא תופיע בחשבון ישראלי. Google גם לא מציינת אם שרת בלי כניסה, כמו זה, נתמך. אם זה לא עובד, <a href="#claude" data-tab="claude">חברו דרך Claude</a>, שעובד גם בחינם.</p>
+    <div class="url"><code id="u3">https://super-price-map-mcp.onrender.com/mcp</code><button data-copy="#u3" id="copy-u3">העתקת הכתובת</button></div>
+    <ol class="steps">
+      <li><h3>פותחים את ההגדרות</h3><p>באתר <a href="https://gemini.google.com"><bdi>gemini.google.com</bdi></a> נכנסים אל <bdi>Settings &gt; Connected Apps</bdi>. אם זה לא מופיע, מחפשים תחת <bdi>Personal Intelligence</bdi>.</p></li>
+      <li><h3>מוסיפים אפליקציה</h3><p>תחת <bdi>Custom apps</bdi> לוחצים <bdi>Add a custom app</bdi> ומדביקים את הכתובת.</p></li>
+      <li><h3>ממשיכים</h3><p>משאירים את <bdi>Advanced features</bdi> ריק, לוחצים <bdi>Next</bdi> ופועלים לפי ההוראות במסך.</p></li>
+      <li><h3>שואלים</h3><p>בשיחה חדשה מקלידים <bdi>@</bdi>, בוחרים את האפליקציה ושואלים.</p></li>
+    </ol>
+    <div class="extra"><p><b>היסטוריית השיחות צריכה להיות פעילה.</b> כשהיא כבויה, אפליקציות מותאמות לא זמינות.</p><p class="note">לפי <a href="https://support.google.com/gemini/answer/17209137?hl=en">מרכז העזרה של Google</a>, נבדק בדצמבר 2026.</p></div>
+  </div>
+</div></section>
+
+<section class="band" style="background:var(--a)"><div class="in">
+  <div class="mid"><h2>שאלות להתחלה</h2><p class="soft">לחיצה על שאלה מעתיקה אותה. אפשר להחליף עיר, רשת ומוצרים.</p></div>
+  <div class="qs" id="qs"></div>
+</div></section>
+
+<section class="band" id="faq"><div class="in faq">
+  <div class="mid"><h2>שאלות נפוצות</h2></div>
+  <details open><summary>מה זה MCP?</summary><p>תקן פתוח שמאפשר לכלי AI להתחבר למקורות מידע חיצוניים. כאן הוא נותן ל-AI שלכם גישה למאגר מחירים של סופרים בישראל.</p></details>
+  <details><summary>מאיפה מגיעים המחירים?</summary><p>מהקבצים שהרשתות חייבות לפרסם לפי חוק שקיפות המחירים. המחיר הקובע הוא תמיד המחיר בקופה.</p></details>
+  <details><summary>כל כמה זמן המחירים מתעדכנים?</summary><p>פעם ביום, בערב. יש רשתות שמתעדכנות לעיתים רחוקות יותר. אפשר לשאול: "מתי עודכנו המחירים של ויקטורי?"</p></details>
+  <details><summary>ההשוואה כוללת מבצעים?</summary><p>השוואת סל מחושבת לפי מחירי מדף, בלי מבצעים. על מבצעים שואלים בנפרד, והתשובה כוללת תאריך סיום ואם נדרש כרטיס מועדון.</p></details>
+  <details><summary>צריך להירשם או לשלם?</summary><p>לא. השרת פתוח ולא דורש הרשמה, סיסמה או מפתח. יש מגבלה יומית על מספר הפניות, כדי שהשירות יישאר זמין לכולם.</p></details>
+  <details><summary>לא קיבלתי תשובה. מה עושים?</summary><p>אחרי הפסקה בשימוש השרת צריך להתעורר, וזה יכול לקחת עד דקה. נסו שוב. אם זה לא עוזר, ודאו שהכתובת הועתקה במלואה, כולל <bdi>/mcp</bdi> בסוף, ושהמחבר פעיל בשיחה.</p></details>
+  <details><summary>למה הסניף שלי לא מופיע?</summary><p>יש סניפים שהרשת פרסמה בלי עיר, ולכן חיפוש לפי עיר לא מוצא אותם. נסו לשאול לפי שם הרשת. בנוסף, המידע על קרפור וויקטורי חלקי כרגע.</p></details>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+  <div class="mid"><h2>25 רשתות במאגר</h2></div>
+  <ul class="pills" id="chains"></ul>
+</div></section>
+</main>
+
+<footer class="band"><div class="in"><span><bdi>Super Price Mcp</bdi> הוא פרויקט עצמאי, בלי קשר לרשתות השיווק או לחברות ה-AI.</span><a href="https://github.com/ruvicohen/super-price-mcp">קוד המקור ב-GitHub</a></div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s),tabs=[...document.querySelectorAll('[role=tab]')];
+const qs=['איפה בירושלים הכי זול לקנות 2 חלב 3%, שמן קנולה ליטר וקילו אורז?','כמה עולה קוטג\' 250 גרם בכל רשת בחיפה?','איזה שמן זית הכי משתלם לפי מחיר לליטר ברמי לוי?','אילו מבצעים יש היום על קפה בשופרסל, בלי כרטיס מועדון?','מה הוזל השבוע ביותר מ-20% בבאר שבע?','האם המחיר של במבה 80 גרם השתנה לאחרונה באושר עד?','תראה לי את כל סוגי הטונה שנמכרים בנתניה, מהזול ליקר.','אילו סופרים יש במודיעין?'];
+$('#qs').innerHTML=qs.map(q=>`<button><span>${q}</span><span>העתקה</span></button>`).join('');
+$('#chains').innerHTML=['שופרסל','רמי לוי','אושר עד','יוחננוף','ויקטורי','קרפור','חצי חינם','טיב טעם','פרש מרקט','נתיב החסד','משנת יוסף','קשת טעמים','סיטי מרקט','מעיין 2000','קינג סטור','גוד פארם','וולט מרקט','זול ובגדול','סופר ברקת','שוק העיר','שפע ברכת השם','ראי מרקט','פוליצר','סאלח דבאח','דור אלון'].map(c=>`<li>${c}</li>`).join('');
+const show=(id,focus)=>tabs.forEach(t=>{const on=t.getAttribute('aria-controls')===id;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;$('#'+t.getAttribute('aria-controls')).hidden=!on;if(on&&focus)t.focus()});
+const fromHash=()=>{const id=location.hash.slice(1);if(['claude','chatgpt','gemini'].includes(id)){show(id);$('#connect').scrollIntoView()}};
+addEventListener('hashchange',fromHash);fromHash();
+$('[role=tablist]').addEventListener('keydown',e=>{const d={ArrowLeft:1,ArrowRight:-1}[e.key];if(!d)return;e.preventDefault();const i=tabs.findIndex(t=>t.tabIndex===0);show(tabs[(i+d+tabs.length)%tabs.length].getAttribute('aria-controls'),true)});
+document.addEventListener('click',async e=>{
+  const l=e.target.closest('[data-tab]');if(l){e.preventDefault();show(l.dataset.tab,true);return}
+  const b=e.target.closest('button');if(!b)return;
+  if(b.role==='tab'||b.getAttribute('role')==='tab'){show(b.getAttribute('aria-controls'));return}
+  const src=b.dataset.copy?$(b.dataset.copy):b.firstElementChild,out=b.dataset.copy?b:b.lastElementChild;
+  b.dataset.label??=out.textContent;
+  try{await navigator.clipboard.writeText(src.textContent);out.textContent='הועתק'}
+  catch{const r=document.createRange();r.selectNodeContents(src);const s=getSelection();s.removeAllRanges();s.addRange(r);out.textContent='סומן, העתיקו'}
+  setTimeout(()=>out.textContent=b.dataset.label,1800);
+});
+}
+</script>
+</body>
+</html>
