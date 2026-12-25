@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Super Price Mcp</title>
-<meta name="claude:search" content="Hebrew website for Super Price Mcp, a connector that gives AI assistants Israeli supermarket prices. Shows what you can ask, has a prompt to copy, step-by-step connection guides for Claude, ChatGPT and Gemini, and common questions. Rounded friendly landing page with a drawn supermarket shelf. Also known as a setup guide.">
+<meta name="claude:search" content="Hebrew website for Super Price Mcp, a connector that gives AI assistants Israeli supermarket prices. Shows what you can ask, has a prompt to copy, step-by-step connection guides for Claude, ChatGPT and Gemini, and common questions. Rounded friendly landing page with a striped shop awning, a drawn supermarket shelf and answers shown as receipts. Also known as a setup guide.">
 <meta name="description" content="מחירי הסופרים בישראל ישירות מתוך Claude, ChatGPT או Gemini: מה אפשר לשאול ואיך מחברים.">
 <meta property="og:title" content="Super Price Mcp">
 <meta property="og:description" content="מחירי הסופרים בישראל ישירות מתוך Claude, ChatGPT או Gemini: מה אפשר לשאול ואיך מחברים.">
@@ -12,9 +12,9 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap">
 <style>
 :root{color-scheme:light dark;
---bg:light-dark(#fff,#14181a);--ink:light-dark(#353030,#f4f1f0);--soft:light-dark(#5f5858,#bdb5b3);--rule:light-dark(#dcdfe0,#3a4143);--head:light-dark(#033841,#a9e3ec);
---card:light-dark(#fff,#1f2527);--hero:light-dark(#ffe277,#55470d);--a:light-dark(#f4f9fa,#1b2325);--b:light-dark(#ffe4d6,#40291a);--c:light-dark(#dff3ff,#1b2d45);
---main:light-dark(#353030,#f4f1f0);--onmain:light-dark(#fff,#241f1f);--deep:#0f2b30}
+--bg:light-dark(#fff,#16201b);--ink:light-dark(#1f2a24,#f3f5ef);--soft:light-dark(#55625b,#b3beb6);--rule:light-dark(#dde4dc,#36433b);--head:light-dark(#14462f,#bfe8cd);
+--card:light-dark(#fff,#1e2a24);--hero:light-dark(#ffd95a,#5a4708);--sky:light-dark(#fff3c4,#2c2a16);--a:light-dark(#f1f7ee,#1b2721);--b:light-dark(#ffe6df,#45241d);--c:light-dark(#fff3c4,#38321a);
+--main:light-dark(#c5281c,#ff8d7e);--onmain:light-dark(#fff,#2a0a06);--deep:#14462f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:20px}
@@ -37,37 +37,39 @@ button,.btn{display:inline-flex;align-items:center;justify-content:center;min-he
 nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 24px;padding:12px max(5vw,16px);font-weight:500}
 nav b{font-size:20px;margin-inline-end:auto}nav a{padding:10px 0;text-decoration:none}nav a:hover{text-decoration:underline}
 
-.hero{text-align:center;background:linear-gradient(to top,var(--bg) 12%,transparent 60%),linear-gradient(to right,light-dark(#35303017,#ffffff12) 1px,transparent 1px) 50% 0/32px 32px,linear-gradient(light-dark(#35303017,#ffffff12) 1px,transparent 1px) 0 0/32px 32px}
+.hero{text-align:center;background:var(--sky);padding-bottom:0;overflow:hidden}
+.awn{display:grid;grid-template-columns:repeat(14,1fr);height:clamp(34px,5vw,58px)}
+.awn i{background:#fff;border-radius:0 0 99px 99px;box-shadow:0 5px 0 #14462f1f}.awn i:nth-child(odd){background:#c5281c}
+@media(max-width:560px){.awn{grid-template-columns:repeat(8,1fr)}.awn i:nth-child(n+9){display:none}}
 .top{padding:clamp(32px,5vw,64px) 20px clamp(16px,2vw,24px);max-width:860px;margin:auto;display:grid;gap:16px;justify-items:center}
 .top p{font-size:clamp(18px,2.1vw,21px);max-width:36em;text-wrap:balance}
 .act{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
 .shelf,.tags{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(4px,1.4vw,18px);max-width:980px;margin:auto;padding-inline:max(2vw,8px)}
 .shelf{align-items:end}.shelf svg{display:block;width:100%;height:clamp(110px,20vw,215px)}
-.rail{background:var(--deep);padding:12px 0 10px;max-width:1160px;width:calc(100% - 24px);margin:auto;border-radius:24px}
-.tags div{background:#fff;color:#17211d;border-radius:10px;padding:7px 3px 8px;font-size:clamp(13px,1.5vw,15px);line-height:1.25}
+.rail{background:var(--deep);border-top:10px solid #2c7a52;padding:14px 0 14px}
+.tags div{background:#fff;color:#17211d;border-radius:6px;padding:7px 3px 8px;font-size:clamp(13px,1.5vw,15px);line-height:1.25}
 .price{font-weight:700;direction:ltr;unicode-bidi:isolate;white-space:nowrap}
 .tags .price{display:block;font-size:clamp(18px,3vw,30px);line-height:1.15}
 .rail p{color:#fff;font-size:14px;margin-top:8px;padding-inline:16px}
 
-.cards{display:grid;gap:32px}
-.cards article{border:1px solid var(--rule);border-radius:24px;background:var(--a);padding:clamp(12px,2.4vw,32px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,4vw,64px);align-items:center}
-.cards article:nth-child(even) .mock{order:-1}
-.cards .say{display:grid;gap:12px;max-width:440px;margin-inline:auto}
-.mock{border-radius:24px;color:#353030;min-height:380px;padding:clamp(16px,3vw,34px);display:flex;flex-direction:column;justify-content:space-between;gap:22px}
-.cards article:nth-child(1) .mock{background:radial-gradient(circle at 85% 0,#5ba7ea,transparent 55%),linear-gradient(#98d9ff 60%,#4291d4)}
-.cards article:nth-child(2) .mock{background:radial-gradient(circle at 20% 35%,#ffcdb4,transparent 55%),#ffe4d6}
-.cards article:nth-child(3) .mock{background:radial-gradient(circle at 75% 5%,#2e9d6e,transparent 50%),linear-gradient(#46c790 62%,#1b6a50)}
-.ans{background:#ffffffd9;border-radius:14px;padding:4px 18px;margin-inline-start:12%;font-size:16px}
-.ans small{color:#5a5353}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.cards article{border-radius:28px;padding:clamp(20px,3vw,40px);display:grid;gap:26px;align-content:space-between}
+.cards article:nth-child(1){grid-column:1/-1;grid-template-columns:minmax(0,5fr) minmax(0,7fr);align-items:center;background:var(--hero)}
+.cards article:nth-child(2){background:var(--b)}.cards article:nth-child(3){background:light-dark(#dcefdc,#1f3d2c)}
+.cards .say{display:grid;gap:10px}
+.mock{display:grid;gap:16px;color:#1f2a24}
+.ask{order:-1;justify-self:start;max-width:92%;background:var(--deep);color:#fff;border-radius:20px 20px 4px 20px;padding:12px 18px;font-size:16px;line-height:1.45}
+.ans{justify-self:end;width:min(100%,430px);background:#fff;padding:12px 20px 24px;font-size:16px;-webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/14px 100%;mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/14px 100%}
 .ans div{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;line-height:1.35}
-.ans div+div{border-top:1px solid #35303022}.ans .price{font-size:20px}.ans small{display:block}
-.ask{background:#fff;border-radius:12px;padding:14px 18px;margin-inline-end:14%;font-size:16px;line-height:1.45;display:grid;gap:12px;box-shadow:0 8px 22px #0f2b3024}
-.ask::after{content:"\2191";justify-self:end;width:28px;height:28px;border-radius:50%;background:#353030;color:#fff;display:grid;place-items:center;font-size:16px;line-height:1}
+.ans div+div{border-top:2px dotted #1f2a2433}.ans .price{font-size:20px}.ans small{display:block;color:#55625b}
+.cards article:first-child .ans div:first-child .price{background:#c5281c;color:#fff;border-radius:6px;padding:4px 12px;font-size:28px}
 .mid+.cards+.note{text-align:center;margin-top:18px}
 
-.prompt{background:radial-gradient(ellipse 46% 42% at 50% 68%,light-dark(#c4d3f9,#2c3a66),transparent),radial-gradient(ellipse 34% 34% at 50% 34%,light-dark(#e6dcfa,#3a2f58),transparent)}
-.prompt blockquote{margin:0 auto;max-width:1040px;background:var(--card);border-radius:18px;box-shadow:0 0 0 9px light-dark(#eeeeee8c,#ffffff14);padding:clamp(20px,3vw,36px);display:grid;gap:22px;font-size:18px}
-.prompt button{justify-self:end;background:none;color:var(--ink);border-radius:12px;box-shadow:inset 0 0 0 1.5px var(--rule);font-weight:700}
+.prompt{background:var(--deep);color:#fff}
+.prompt .in{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,5vw,64px);align-items:center}
+.prompt .mid{text-align:start;margin:0}.prompt h2,.prompt .soft{color:#fff}
+.prompt blockquote{margin:0;background:#fff;color:#1f2a24;border-radius:20px;padding:clamp(20px,3vw,30px);display:grid;gap:18px;justify-items:start}
+.prompt button{background:#ffd95a;color:#1f2a24}.prompt :focus-visible{outline-color:#ffd95a}.prompt blockquote :focus-visible{outline-color:#1f2a24}
 [role=tablist]{display:flex;justify-content:center;gap:6px;background:var(--a);border-radius:99px;padding:6px;width:max-content;max-width:100%;margin:0 auto 24px}
 [role=tab]{background:none;color:var(--ink);padding:10px clamp(14px,4vw,34px)}
 [role=tablist]{border:1px solid var(--rule)}[role=tab][aria-selected=true]{background:var(--main);color:var(--onmain)}
@@ -86,29 +88,31 @@ pre{margin:0;width:100%;overflow-x:auto;background:var(--deep);color:#fff;paddin
 
 .qs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .qs button{justify-content:space-between;gap:14px;text-align:start;border-radius:18px;background:var(--card);color:var(--ink);font-weight:400;font-size:16.5px;padding:14px 18px;box-shadow:inset 0 0 0 1px var(--rule)}
-.qs button:hover{box-shadow:inset 0 0 0 2px var(--main)}.qs button span:last-child{flex:none;color:var(--main);font-weight:500}
+.qs button:hover{box-shadow:inset 0 0 0 2px var(--main)}.qs button span:last-child{flex:none;color:var(--soft);font-size:14px}
+.url button{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px currentColor;min-height:44px;padding:8px 20px;font-size:16px}
 
-.faq{max-width:820px;margin:auto}
-details{border-bottom:1px solid var(--rule)}
-summary{cursor:pointer;font-weight:700;font-size:clamp(18px,1.8vw,21px);padding:18px 0;list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center}
-summary::-webkit-details-marker{display:none}summary::after{content:"+";font-size:26px;line-height:1;color:var(--main)}details[open] summary::after{content:"\2212"}
-details p{padding-bottom:18px;color:var(--soft);max-width:68ch}
+.faq .qa{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+details{background:var(--a);border-radius:18px;padding:0 20px}
+summary{cursor:pointer;font-weight:500;font-size:18px;padding:16px 0;list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center}
+summary::-webkit-details-marker{display:none}summary::after{content:"";flex:none;width:10px;height:10px;border:solid var(--main);border-width:0 2.5px 2.5px 0;transform:translateY(-3px) rotate(45deg)}details[open] summary::after{transform:translateY(3px) rotate(225deg)}
+details p{padding-bottom:18px;color:var(--soft)}
 .pills{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;list-style:none;padding:0}
 .pills li{background:var(--c);border-radius:99px;padding:7px 16px;font-size:16px}
 footer{background:var(--deep);color:#fff;font-size:15px}
 footer .in{display:flex;flex-wrap:wrap;gap:8px 28px;justify-content:space-between}footer.band{padding-block:28px}
-@media(max-width:860px){.cards article{grid-template-columns:minmax(0,1fr)}.cards article .mock{order:0!important;min-height:0}.cards .say{max-width:none;margin:8px 8px 0}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:560px){nav a{display:none}.qs,.steps{grid-template-columns:minmax(0,1fr)}.steps li{display:grid;grid-template-columns:58px minmax(0,1fr)}.steps li::before{grid-row:1/3}.ans,.ask{margin-inline:0}}
+@media(max-width:860px){.cards,.cards article:nth-child(1),.prompt .in,.faq .qa{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){nav a{display:none}.qs,.steps{grid-template-columns:minmax(0,1fr)}.steps li{display:grid;grid-template-columns:58px minmax(0,1fr)}.steps li::before{grid-row:1/3}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
-<nav aria-label="ניווט"><b><bdi>Super Price Mcp</bdi></b><a href="#how">איך זה עובד</a><a href="#connect">מדריכי חיבור</a><a href="#faq">שאלות נפוצות</a></nav>
+<nav aria-label="ניווט"><b><bdi>Super Price Mcp</bdi></b><a href="#how">דוגמאות</a><a href="#connect">מדריכי חיבור</a><a href="#faq">טוב לדעת</a></nav>
 <header class="hero">
+  <div class="awn" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="top">
-    <h1>מחירי הסופרים בישראל, ישירות מתוך ה-AI שלך</h1>
-    <p>מחברים את <bdi>Super Price Mcp</bdi> ל-<bdi>Claude</bdi>, ל-<bdi>ChatGPT</bdi> או ל-<bdi>Gemini</bdi>, ושואלים בעברית איפה הסל שלכם הכי זול. בלי הרשמה ובלי סיסמה.</p>
-    <div class="act"><a class="btn" href="#connect">לחיבור</a><a class="btn line" href="#how">איך זה עובד</a></div>
+    <h1>איפה הסל שלכם הכי זול היום?</h1>
+    <p>מחברים את <bdi>Super Price Mcp</bdi> ל-<bdi>Claude</bdi>, ל-<bdi>ChatGPT</bdi> או ל-<bdi>Gemini</bdi>, ומקבלים בשיחה את מחירי הסופרים בישראל. בלי הרשמה ובלי סיסמה.</p>
+    <div class="act"><a class="btn" href="#connect">לחיבור</a><a class="btn line" href="#how">לדוגמאות</a></div>
   </div>
   <div class="shelf" aria-hidden="true">
     <svg viewBox="0 0 160 250" preserveAspectRatio="xMidYMax meet"><path d="M35 78 58 40h52l21 38v172H35z" fill="#fff"/><path d="M103 78h28v172h-28z" fill="#cfdcec"/><path d="M58 22h52v20H58z" fill="#e9f0f8"/><path d="M103 78 110 42l21 36z" fill="#b5c7dd"/><path d="M35 150q34-26 68 0v100H35z" fill="#2f73c9"/><path d="M103 150l28-8v108h-28z" fill="#1f569c"/><text x="69" y="122" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="30" fill="#1f569c">חלב</text><text x="69" y="212" text-anchor="middle" font-family="Rubik,Arial" font-weight="800" font-size="32" fill="#fff">3%</text></svg>
@@ -198,7 +202,7 @@ footer .in{display:flex;flex-wrap:wrap;gap:8px 28px;justify-content:space-betwee
 </div></section>
 
 <section class="band" id="faq"><div class="in faq">
-  <div class="mid"><h2>שאלות נפוצות</h2></div>
+  <div class="mid"><h2>טוב לדעת</h2></div><div class="qa">
   <details open><summary>מה זה MCP?</summary><p>תקן פתוח שמאפשר לכלי AI להתחבר למקורות מידע חיצוניים. כאן הוא נותן ל-AI שלכם גישה למאגר מחירים של סופרים בישראל.</p></details>
   <details><summary>מאיפה מגיעים המחירים?</summary><p>מהקבצים שהרשתות חייבות לפרסם לפי חוק שקיפות המחירים. המחיר הקובע הוא תמיד המחיר בקופה.</p></details>
   <details><summary>כל כמה זמן המחירים מתעדכנים?</summary><p>פעם ביום, בערב. יש רשתות שמתעדכנות לעיתים רחוקות יותר. אפשר לשאול: "מתי עודכנו המחירים של ויקטורי?"</p></details>
@@ -206,6 +210,7 @@ footer .in{display:flex;flex-wrap:wrap;gap:8px 28px;justify-content:space-betwee
   <details><summary>צריך להירשם או לשלם?</summary><p>לא. השרת פתוח ולא דורש הרשמה, סיסמה או מפתח. יש מגבלה יומית על מספר הפניות, כדי שהשירות יישאר זמין לכולם.</p></details>
   <details><summary>לא קיבלתי תשובה. מה עושים?</summary><p>אחרי הפסקה בשימוש השרת צריך להתעורר, וזה יכול לקחת עד דקה. נסו שוב. אם זה לא עוזר, ודאו שהכתובת הועתקה במלואה, כולל <bdi>/mcp</bdi> בסוף, ושהמחבר פעיל בשיחה.</p></details>
   <details><summary>למה הסניף שלי לא מופיע?</summary><p>יש סניפים שהרשת פרסמה בלי עיר, ולכן חיפוש לפי עיר לא מוצא אותם. נסו לשאול לפי שם הרשת. בנוסף, המידע על קרפור וויקטורי חלקי כרגע.</p></details>
+  </div>
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="in">
