@@ -7,6 +7,7 @@ alerting and deciding is left to the agent that calls it.
 from __future__ import annotations
 
 import contextvars
+import difflib
 import hashlib
 import hmac
 import json
@@ -86,7 +87,13 @@ def query(sql: str, params: dict | None = None, write: bool = False) -> list[dic
         params = params | {"chain_scrapers": _chains_named(params["chain"])}
     with psycopg.connect(database_url(), row_factory=dict_row, connect_timeout=15) as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, params or {})
+            # Fail fast instead of hanging when the data is locked by an ingest.
+            cur.execute("SET statement_timeout = '45s'; SET lock_timeout = '15s'")
+            try:
+                cur.execute(sql, params or {})
+            except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable) as exc:
+                raise ToolError("The database is busy (the nightly price update). "
+                                "Try again in a minute.") from exc
             rows = cur.fetchall() if cur.description else []
         if write:
             conn.commit()
@@ -136,13 +143,88 @@ CHAIN_ALIASES = {
 }
 
 
-def _chains_named(text: str | None) -> list[str]:
-    """Scrapers whose common names contain the text."""
-    if not text:
-        return []
-    text = text.strip()
-    return [k for k, v in CHAIN_ALIASES.items() if text in v]
+# Latin names, for people who type the chain in English.
+CHAIN_LATIN = {
+    "SHUFERSAL": "shufersal yesh hesed deal express", "RAMI_LEVY": "rami levy",
+    "YOHANANOF": "yohananof yochananof", "OSHER_AD": "osher ad", "VICTORY": "victory",
+    "VICTORY_NEW_SOURCE": "victory", "HAZI_HINAM": "hazi hinam chatzi chinam",
+    "NETIV_HASED": "netiv hahesed netiv hesed", "TIV_TAAM": "tiv taam",
+    "SUPER_SAPIR": "rai market super sapir", "YAYNO_BITAN_AND_CARREFOUR": "carrefour yeinot bitan",
+    "CITY_MARKET_SHOPS": "city market", "CITY_MARKET_KIRYATGAT": "city market kiryat gat",
+    "KING_STORE": "king store", "ZOL_VEBEGADOL": "zol vebegadol", "GOOD_PHARM": "good pharm",
+    "WOLT": "wolt market", "DOR_ALON": "dor alon alonit", "SALACH_DABACH": "salach dabach",
+    "FRESH_MARKET_AND_SUPER_DOSH": "fresh market super dosh", "BAREKET": "bareket",
+    "MAAYAN_2000": "maayan 2000 mayan", "SHUK_AHIR": "shuk hair", "KESHET": "keshet teamim",
+    "SHEFA_BARCART_ASHEM": "shefa birkat hashem", "POLIZER": "polizer", "SUPER_YUDA": "super yuda",
+    "MAHSANI_ASHUK_NEW_SOURCE": "mahsanei hashuk", "HET_COHEN_NEW_SOURCE": "het cohen",
+    "SUPER_PHARM": "super pharm superpharm", "YELLOW": "yellow paz", "STOP_MARKET": "stop market",
+    "MESHMAT_YOSEF_1": "mishnat yosef kt", "MESHMAT_YOSEF_2": "mishnat yosef kt",
+}
+_FINALS = str.maketrans("ךםןףץ", "כמנפצ")
+# Words that only say "a chain/a company"; a query need not match them.
+_GENERIC = {"רשת", "רשתות", "סופר", "סופרמרקט", "מרקט", "שיווק", "בעמ", "חברת", "יבוא", "ושיווק",
+            "סניף", "סניפי", "super", "market", "supermarket", "the", "ltd"}
 
+
+def _norm_words(text: str) -> list[str]:
+    """Words of a chain name, spelled one way: no punctuation (ג.מ. -> גמ,
+    בע"מ -> בעמ), no final letters, and double yod/vav as one (מעיין = מעין)."""
+    text = re.sub(r"[\"'`׳״.\-_/,()]", lambda m: "" if m.group() in "\"'`׳״." else " ",
+                  text.lower()).translate(_FINALS)
+    text = re.sub(r"יי+", "י", re.sub(r"וו+", "ו", text))
+    return [w for w in text.split() if w]
+
+
+def _word_fits(word: str, names: list[str]) -> bool:
+    for n in names:
+        if n == word or (len(word) >= 2 and n.startswith(word)):
+            return True
+        # One typo in a longer word (מעין / מאין, carefour / carrefour).
+        if len(word) >= 4 and abs(len(n) - len(word)) <= 1 and \
+                difflib.SequenceMatcher(None, word, n).ratio() >= 0.8:
+            return True
+    return False
+
+
+_chain_names_cache: tuple[float | None, dict[str, str]] = (None, {})
+
+
+def _chain_names() -> dict[str, str]:
+    """Every name of every chain, by scraper: common, Latin and official."""
+    global _chain_names_cache
+    stamp, names = _chain_names_cache
+    if stamp is None or time.monotonic() - stamp > 3600:
+        names = {k: v for k, v in CHAIN_ALIASES.items()}
+        for k, v in CHAIN_LATIN.items():
+            names[k] = names.get(k, "") + " " + v
+        try:
+            with psycopg.connect(database_url(), connect_timeout=10) as conn:
+                for scraper, name in conn.execute(
+                        "SELECT scraper, string_agg(coalesce(name, ''), ' ') FROM chains "
+                        "WHERE scraper IS NOT NULL GROUP BY scraper"):
+                    names[scraper] = names.get(scraper, "") + " " + (name or "")
+        except Exception as exc:  # noqa: BLE001 - the built-in names still work
+            print(f"chain names: {exc}")
+        _chain_names_cache = (time.monotonic(), names)
+    return names
+
+
+def _chains_named(text: str | None) -> list[str]:
+    """Scrapers whose names fit the text, however it is spelled: every word of
+    the text (except words like "רשת" or "סופר") must start a word of one of
+    the chain's names, allowing one typo, so "מעיין 2000", "מעין אלפיים",
+    "maayan" and "ג.מ. מעיין" all find Maayan 2000."""
+    words = _norm_words(text or "")
+    if not words:
+        return []
+    needed = [w for w in words if w not in _GENERIC] or words
+    found = []
+    for scraper, names in _chain_names().items():
+        name_words = _norm_words(names)
+        if all(_word_fits(w, name_words) for w in needed) or \
+                (len(words) > 1 and _word_fits("".join(words), name_words)):  # שופר-סל
+            found.append(scraper)
+    return found
 
 CHAIN_FILTER = """(%(chain)s::text IS NULL OR c.chain_id = %(chain)s OR c.scraper ILIKE %(chain)s
                    OR c.name ILIKE '%%' || %(chain)s || '%%'
@@ -196,10 +278,21 @@ def data_status() -> dict:
            GROUP BY c.scraper ORDER BY c.scraper"""
     )
     missing = [r for r in coverage if r["stores_with_city"] < r["stores_with_prices"]]
+    # Chains whose prices are older than 2 days: say so instead of passing
+    # old prices off as today's.
+    stale = query(
+        """SELECT c.scraper AS chain, c.name, max(p.seen_on) AS prices_date
+           FROM products p JOIN chains c USING (chain_id)
+           GROUP BY c.scraper, c.name
+           HAVING max(p.seen_on) < current_date - 2 ORDER BY 3"""
+    )
     return {"totals": totals, "last_runs": runs,
+            "stale_chains": stale,
             "stores_without_city": missing,
             "note": "Stores listed in stores_without_city have prices but no known city, "
-                    "so city searches skip them; search by chain instead."}
+                    "so city searches skip them; search by chain instead. Chains in "
+                    "stale_chains were not updated lately: tell the user the date of "
+                    "their prices."}
 
 
 @mcp.tool(annotations=READ)
@@ -1249,11 +1342,18 @@ async def _error(scope, receive, send, status: int, message: str):
 
 def create_app():
     if os.environ.get("DATABASE_URL"):
-        try:
-            with connect() as conn:
-                init_schema(conn)
-        except Exception as exc:  # the server still starts; tools report DB errors
-            print(f"schema init failed: {exc}")
+        import threading
+
+        def _init():
+            try:
+                with connect() as conn:
+                    init_schema(conn)
+            except Exception as exc:  # the server still runs; tools report DB errors
+                print(f"schema init failed: {exc}")
+
+        # In the background: the server must answer even while a long ingest
+        # keeps the schema from being upgraded.
+        threading.Thread(target=_init, daemon=True).start()
     app = mcp.streamable_http_app(stateless_http=True, json_response=True, host="0.0.0.0")
     return ApiKeyMiddleware(app, os.environ.get("MCP_API_KEY"))
 

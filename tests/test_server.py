@@ -36,6 +36,13 @@ def test_tools(loaded):
     assert len(app.find_stores(city="ירושלים")) == 2
     assert len(app.find_stores(chain="SHUFERSAL")) == 2
     assert len(app.find_stores(chain="יש חסד")) == 2  # a common name of the chain
+    for spelling in ("רשת שופרסל", "shufersal", "שופרסאל", "שופר-סל"):
+        assert len(app.find_stores(chain=spelling)) == 2, spelling
+    for spelling in ("מעיין 2000", "מעין אלפיים", "maayan", "מעיין-אלפיים", "מעין 2000",
+                     "סופר מעיין"):
+        assert app._chains_named(spelling) == ["MAAYAN_2000"], spelling
+    assert app._chains_named("קיטי") == ["MESHMAT_YOSEF_1", "MESHMAT_YOSEF_2"]
+    assert "RAMI_LEVY" not in app._chains_named("רמי לוי שופרסל")
 
     found = app.search_products("חלב טרה")
     assert found[0]["item_code"] == "7290004131074"
@@ -146,3 +153,22 @@ def test_store_city_from_name():
     assert store_city("לא רשום", "משנת יוסף חריש", "ספיר 1") == "חריש"
     assert store_city(None, "סניף תל אביב", None) == "תל אביב - יפו"
     assert store_city("3000", "x", None) == "ירושלים"
+
+
+def test_schema_skips_and_does_not_wait(loaded):
+    """init_schema runs SCHEMA only when it changed, and gives up on a lock
+    instead of queueing every other query behind it."""
+    import psycopg
+    from pricemap import db
+
+    url = os.environ["TEST_DATABASE_URL"]
+    with psycopg.connect(url) as conn:
+        assert db.init_schema(conn)
+    with psycopg.connect(url) as holder, psycopg.connect(url) as conn:
+        holder.execute("LOCK TABLE products IN ROW EXCLUSIVE MODE")  # like an ingest
+        assert db.init_schema(conn)  # unchanged schema: nothing to lock
+        conn.execute("UPDATE schema_version SET version = 'old'")
+        conn.commit()
+        assert not db.init_schema(conn, tries=1)  # gives up after 5 s
+        holder.rollback()
+        assert db.init_schema(conn, tries=1)

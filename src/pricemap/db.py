@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import time
 
 import psycopg
 
@@ -210,13 +212,42 @@ def connect(**kwargs) -> psycopg.Connection:
     return psycopg.connect(database_url(), **kwargs)
 
 
-def init_schema(conn: psycopg.Connection) -> None:
-    with conn.cursor() as cur:
-        # Parallel ingest jobs start together; create the schema one at a time.
-        cur.execute("SELECT pg_advisory_xact_lock(727274)")
-        cur.execute(SCHEMA)
-    conn.commit()
+def schema_version() -> str:
+    return hashlib.sha1(SCHEMA.encode()).hexdigest()[:16]
 
+
+def init_schema(conn: psycopg.Connection, tries: int = 20, wait: float = 30) -> bool:
+    """Create or upgrade the schema, only when SCHEMA changed.
+
+    Even "CREATE INDEX IF NOT EXISTS" locks its table, so running SCHEMA while
+    an ingest holds a long transaction on products made it wait, and every
+    later query on those tables (the MCP server's too) queued behind it. So:
+    skip when the stored version matches, and never wait more than a few
+    seconds for a lock; try again later instead. Returns False if it gave up.
+    """
+    version = schema_version()
+    for attempt in range(tries):
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL lock_timeout = '5s'")
+                # Parallel ingest jobs start together; one at a time.
+                cur.execute("SELECT pg_advisory_xact_lock(727274)")
+                cur.execute("CREATE TABLE IF NOT EXISTS schema_version "
+                            "(id INTEGER PRIMARY KEY, version TEXT NOT NULL)")
+                cur.execute("SELECT version FROM schema_version WHERE id = 1")
+                row = cur.fetchone()
+                if row is None or row[0] != version:
+                    cur.execute(SCHEMA)
+                    cur.execute("INSERT INTO schema_version VALUES (1, %s) ON CONFLICT (id) "
+                                "DO UPDATE SET version = EXCLUDED.version", (version,))
+            conn.commit()
+            return True
+        except psycopg.errors.LockNotAvailable:
+            conn.rollback()
+            print(f"schema busy (a long ingest transaction), retry {attempt + 1}/{tries}")
+            if attempt + 1 < tries:
+                time.sleep(wait)
+    return False
 
 if __name__ == "__main__":
     with connect() as c:
