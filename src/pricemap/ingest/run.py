@@ -215,13 +215,25 @@ def agorot(price: Decimal) -> int:
     return int((price * 100).to_integral_value())
 
 
+def _parse_or_skip(parse, path: Path):
+    """Parse one file; a broken or cut-off file (it happens) is skipped with a
+    warning instead of failing the whole chain."""
+    try:
+        return parse(path)
+    except Exception as exc:  # noqa: BLE001 - XMLSyntaxError, bad encoding...
+        log.warning("skipping broken file %s: %s: %s", path.name, type(exc).__name__, exc)
+        return None
+
+
 def pack_chain(price_files: dict[int, Path]) -> tuple[str | None, dict[str, Packed], set[int]]:
     """Parse every store file of a chain into packed products."""
     chain_id = None
     products: dict[str, Packed] = {}
     stores_seen: set[int] = set()
     for name_store_id, path in sorted(price_files.items()):
-        parsed = parse_price_file(path)
+        parsed = _parse_or_skip(parse_price_file, path)
+        if parsed is None:
+            continue  # like no file today: the store keeps its previous prices
         store_id = parsed.store_id or name_store_id
         if store_id in stores_seen:
             continue
@@ -456,7 +468,9 @@ def pack_promotions(promo_files: dict[int, Path], today: date) -> dict[str, tupl
     promos: dict[str, tuple] = {}
     stores: dict[str, set[int]] = {}
     for name_store_id, path in sorted(promo_files.items()):
-        parsed = parse_promo_file(path)
+        parsed = _parse_or_skip(parse_promo_file, path)
+        if parsed is None:
+            continue
         store_id = parsed.store_id or name_store_id
         for p in parsed.promotions:
             if not p.promotion_id or not p.item_codes:
@@ -526,8 +540,9 @@ def ingest_chain(conn, scraper: str, folder: Path, today: date) -> dict:
     chain_id = chain_name = None
     store_rows: list = []
     seeded = False
-    if stores_file is not None:
-        chain_id, chain_name, store_rows = parse_stores_file(stores_file)
+    stores_parsed = _parse_or_skip(parse_stores_file, stores_file) if stores_file else None
+    if stores_parsed is not None:
+        chain_id, chain_name, store_rows = stores_parsed
     elif (seed := SEED_STORES / f"{scraper}.xml").exists():
         # The chain publishes no Stores file: use the saved list (names and
         # cities only fill stores that have none).

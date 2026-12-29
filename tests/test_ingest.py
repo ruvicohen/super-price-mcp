@@ -159,3 +159,17 @@ def test_parse_promotions_both_formats():
     promo = r.promotions[0]
     assert promo.promotion_id == "9001" and promo.discounted_price == Decimal("5.90")
     assert promo.is_club_only is True and promo.ends_at.year == 2099
+
+
+def test_broken_or_empty_file_keeps_previous_prices(tmp_path):
+    from pricemap.ingest.run import pack_chain
+
+    good = FIX / "Shufersal/PriceFull7290027600007-001-202612190200.xml"
+    broken = tmp_path / "PriceFull7290027600007-002-202612190200.xml"
+    broken.write_bytes(b"")  # cut-off download: "no element found"
+    empty = tmp_path / "PriceFull7290027600007-003-202612190200.xml"
+    empty.write_text('<?xml version="1.0"?><root><ChainId>7290027600007</ChainId>'
+                     '<StoreId>3</StoreId><Items></Items></root>', encoding="utf-8")
+    _, packed, seen = pack_chain({1: good, 2: broken, 3: empty})
+    assert seen == {1}  # stores 2 and 3 are not "seen", so they keep old prices
+    assert packed
