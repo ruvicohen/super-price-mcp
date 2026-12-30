@@ -7,7 +7,6 @@ alerting and deciding is left to the agent that calls it.
 from __future__ import annotations
 
 import contextvars
-import difflib
 import hashlib
 import hmac
 import json
@@ -175,13 +174,24 @@ def _norm_words(text: str) -> list[str]:
     return [w for w in text.split() if w]
 
 
+def _one_edit(a: str, b: str) -> bool:
+    """a and b differ by at most one letter (changed, added or missing)."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    if len(a) > len(b):
+        a, b = b, a
+    return any(b[:i] + b[i + 1:] == a for i in range(len(b)))
+
+
 def _word_fits(word: str, names: list[str]) -> bool:
     for n in names:
         if n == word or (len(word) >= 2 and n.startswith(word)):
             return True
-        # One typo in a longer word (מעין / מאין, carefour / carrefour).
-        if len(word) >= 4 and abs(len(n) - len(word)) <= 1 and \
-                difflib.SequenceMatcher(None, word, n).ratio() >= 0.8:
+        # One typo in a longer word (מעיים / מעין, carefour / carrefour).
+        # The first letter must agree, or קיטי would find סיטי מרקט.
+        if len(word) >= 4 and word[0] == n[:1] and _one_edit(word, n):
             return True
     return False
 

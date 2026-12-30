@@ -38,7 +38,7 @@ def test_tools(loaded):
     assert len(app.find_stores(chain="יש חסד")) == 2  # a common name of the chain
     for spelling in ("רשת שופרסל", "shufersal", "שופרסאל", "שופר-סל"):
         assert len(app.find_stores(chain=spelling)) == 2, spelling
-    for spelling in ("מעיין 2000", "מעין אלפיים", "maayan", "מעיין-אלפיים", "מעין 2000",
+    for spelling in ("מעיין 2000", "מעין אלפיים", "maayan", "מעיין-אלפיים", "מעין 2000", "מעיים אלפיים",
                      "סופר מעיין"):
         assert app._chains_named(spelling) == ["MAAYAN_2000"], spelling
     assert app._chains_named("קיטי") == ["MESHMAT_YOSEF_1", "MESHMAT_YOSEF_2"]

@@ -299,7 +299,9 @@ def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, store
                zip_code = COALESCE(stores.zip_code, EXCLUDED.zip_code)"""
         if keep_existing else
         """SET name = EXCLUDED.name, sub_chain = EXCLUDED.sub_chain,
-               address = EXCLUDED.address, city = EXCLUDED.city,
+               address = EXCLUDED.address,
+               -- a city set by hand stays when the chain publishes none
+               city = COALESCE(EXCLUDED.city, stores.city),
                zip_code = EXCLUDED.zip_code, updated_at = now()""")
     with conn.cursor() as cur:
         cur.execute(
