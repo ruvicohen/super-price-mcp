@@ -515,6 +515,10 @@ PROMO_UNIT_SQL = f"""CASE
                  - coalesce(pr.min_qty, 1)) < 0.01
          THEN (regexp_match(pr.description, '{PROMO_N_FOR_P}'))[2]::numeric
               / (regexp_match(pr.description, '{PROMO_N_FOR_P}'))[1]::numeric
+    -- "200ב30" with a minimum of 0.2 kg: 30 shekels for 200 grams
+    WHEN abs((regexp_match(pr.description, '{PROMO_N_FOR_P}'))[1]::numeric / 1000
+             - pr.min_qty) < 0.001 AND pr.min_qty < 1
+         THEN (regexp_match(pr.description, '{PROMO_N_FOR_P}'))[2]::numeric / pr.min_qty
     ELSE (SELECT max(v.unit) FROM (VALUES (pr.discounted_price),
                                           (pr.discounted_price / nullif(pr.min_qty, 0))) v(unit)
           WHERE v.unit < med.price * 0.98) END"""

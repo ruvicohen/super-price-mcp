@@ -203,6 +203,7 @@ def test_basket_weaker_match_is_flagged(loaded):
     ("ספרינג 3 ב-20ש\"ח", 3, 20, 8.90, 6.667),       # bundle price
     ("כתף בקר 200 גר ב 26", 0.2, 26, 150, 130),       # per kg
     ("קטיף 2.90 אבוקדו", 0.1, 2.90, 12.90, 2.90),     # per kg already
+    ("200ב30 גבינת גאודה", 0.2, 30, 149, 150),         # grams in the text
     ("עוף בגריל קבל 50% הנחה תפוח אדמה", 10, 69, 69, 6.9),  # cut by the 80% cap later
     ("קנה ב-100 קבל", 1, 69, 69, None),               # shelf price: no discount
 ])
