@@ -15,7 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 server = ["mcp>=2.4,<3", "uvicorn>=0.30"]
-ingest = ["il-supermarket-scraper==1.1.5"]
+ingest = ["il-supermarket-scraper==1.1.8"]
 dev = ["pytest>=8"]
 
 [tool.setuptools.packages.find]
