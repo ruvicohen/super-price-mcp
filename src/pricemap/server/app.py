@@ -684,7 +684,8 @@ def compare_basket(
     those that fit best: names that START with the line's first word ("שמן
     קנולה" for "שמן") beat names that only contain it ("סרדינים בשמן").
     Stores are ranked by total ONLY among stores that have every line
-    (`full_baskets`); stores missing lines are listed apart in
+    (`full_baskets`); a store whose line matched only that weaker way (while
+    other stores match it fully) goes to `baskets_to_check` instead; stores missing lines are listed apart in
     `partial_baskets` with what is missing, and never ranked against full ones.
     `cheapest_per_line` shows the lowest price of each line in the area.
 
@@ -774,7 +775,12 @@ def compare_basket(
             "line_total": round(q * r["agorot"] / 100, 2), "item_name": r["item_name"],
             "item_code": r["item_code"], "size": r["size"],
             "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"])}
-    full, partial = [], []
+        if r["fit"] > r["best"]:
+            # Other stores have a name that starts with the line ("ביצים
+            # L"); here only a name that has it later ("אטריות ביצים"):
+            # maybe the same product under a brand, maybe another product.
+            st["lines"][r["idx"]]["check"] = True
+    full, unsure, partial = [], [], []
     for st in stores.values():
         found = st.pop("lines")
         if not st["other_sizes"]:
@@ -784,13 +790,19 @@ def compare_basket(
         if len(found) == n:
             st["total"] = total
             st["lines"] = [found[i] for i in sorted(found)]
-            full.append(st)
+            check = [l["item"] for l in st["lines"] if l.get("check")]
+            if check:
+                st["check_lines"] = check
+                unsure.append(st)
+            else:
+                full.append(st)
         else:
             st["missing"] = [lines[i]["item"] for i in range(n) if i not in found]
             st["total_of_found"] = total
             st["_n"] = len(found)
             partial.append(st)
     full.sort(key=lambda st: st["total"])
+    unsure.sort(key=lambda st: st["total"])
     partial.sort(key=lambda st: (-st["_n"], st["total_of_found"]))
     for st in partial:
         del st["_n"]
@@ -814,6 +826,11 @@ def compare_basket(
     else:
         hint = ("Ranked only stores that have every line, each line at the size in "
                 "line_sizes. Check item_name and size of each line.")
+    if unsure:
+        hint += (" baskets_to_check: stores that have every line, but some lines "
+                 "(check_lines, \"check\": true) only as a weaker name match, e.g. "
+                 "\"אטריות ביצים\" for \"ביצים\". Read their item_name: if it is the same "
+                 "product, the store belongs in the ranking; if not, it lacks the line.")
     if other_size:
         hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
                  "in the line to compare another size.")
@@ -822,6 +839,7 @@ def compare_basket(
             "stores_with_matches": len(stores), "full_baskets_count": len(full), "hint": hint,
             "not_found": not_found,
             "full_baskets": full[:max(1, min(int(max_stores), 30))],
+            "baskets_to_check": unsure[:5],
             "partial_baskets": partial[:5], "cheapest_per_line": per_line}
 
 

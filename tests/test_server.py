@@ -172,3 +172,47 @@ def test_schema_skips_and_does_not_wait(loaded):
         assert not db.init_schema(conn, tries=1)  # gives up after 5 s
         holder.rollback()
         assert db.init_schema(conn, tries=1)
+
+
+def test_basket_weaker_match_is_flagged(loaded):
+    """A store whose only "ביצים" is "אטריות ביצים" is not ranked with stores
+    that sell eggs; it is listed apart for the model to check."""
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chain, stores = conn.execute(
+            "SELECT chain_id, array_agg(store_id ORDER BY store_id) FROM stores s "
+            "JOIN chains USING (chain_id) WHERE scraper = 'SHUFERSAL' GROUP BY 1").fetchone()
+        for code, name, store, agorot in (("111", "ביצים L 12 יח", stores[0], 1590),
+                                         ("222", "אטריות ביצים 400 גרם", stores[1], 990)):
+            conn.execute(
+                "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+                "min_price, max_price, stores_count, seen_on) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, 1, current_date)",
+                (chain, code, name, [store], [agorot], agorot / 100, agorot / 100))
+        conn.commit()
+    basket = app.compare_basket(["ביצים"], chain="SHUFERSAL")
+    assert [b["lines"][0]["item_name"] for b in basket["full_baskets"]] == ["ביצים L 12 יח"]
+    assert basket["baskets_to_check"][0]["check_lines"] == ["ביצים"]
+    assert "baskets_to_check" in basket["hint"]
+
+
+@pytest.mark.parametrize("desc,min_qty,dp,shelf,unit", [
+    ("חטיף פוף 3 ב10", 3, 3.33, 4.90, 3.333),        # N ב P in the text
+    ("ספרינג 3 ב-20ש\"ח", 3, 20, 8.90, 6.667),       # bundle price
+    ("כתף בקר 200 גר ב 26", 0.2, 26, 150, 130),       # per kg
+    ("קטיף 2.90 אבוקדו", 0.1, 2.90, 12.90, 2.90),     # per kg already
+    ("עוף בגריל קבל 50% הנחה תפוח אדמה", 10, 69, 69, 6.9),  # cut by the 80% cap later
+    ("קנה ב-100 קבל", 1, 69, 69, None),               # shelf price: no discount
+])
+def test_promo_unit_price(loaded, desc, min_qty, dp, shelf, unit):
+    import psycopg
+    from pricemap.ingest.run import PROMO_UNIT_SQL
+
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        got = conn.execute(
+            f"SELECT {PROMO_UNIT_SQL} FROM (SELECT %s::text AS description, %s::numeric AS min_qty, "
+            "%s::numeric AS discounted_price) pr, (SELECT %s::numeric AS price) med",
+            (desc, min_qty, dp, shelf)).fetchone()[0]
+    assert (got is None) if unit is None else abs(float(got) - unit) < 0.01

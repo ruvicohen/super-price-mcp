@@ -499,35 +499,59 @@ def load_promotions(conn, chain_id: str, promos: dict[str, tuple], today: date) 
     return len(promos)
 
 
+# "3 ב20.9", "4ב10", "2 ב-10": N units for P shekels.
+PROMO_N_FOR_P = r"(\d+(?:\.\d+)?)\s*ב\s*-?\s*(\d+(?:\.\d+)?)"
+
+# The promotion's price of ONE unit (one kg for weighed items). Chains fill
+# DiscountedPrice either per unit or for the whole minimum quantity (3 units,
+# 0.25 kg), so: "N ב P" in the description wins when N is the minimum
+# quantity; otherwise take the higher of the two readings that is still below
+# the shelf price (the smaller discount), and none when neither is (the
+# reward is on another product: "קנה עוף קבל תפוח אדמה").
+PROMO_UNIT_SQL = f"""CASE
+    WHEN pr.discounted_price IS NULL OR pr.discounted_price <= 0 THEN NULL
+    WHEN (regexp_match(pr.description, '{PROMO_N_FOR_P}'))[1]::numeric >= 1
+         AND abs((regexp_match(pr.description, '{PROMO_N_FOR_P}'))[1]::numeric
+                 - coalesce(pr.min_qty, 1)) < 0.01
+         THEN (regexp_match(pr.description, '{PROMO_N_FOR_P}'))[2]::numeric
+              / (regexp_match(pr.description, '{PROMO_N_FOR_P}'))[1]::numeric
+    ELSE (SELECT max(v.unit) FROM (VALUES (pr.discounted_price),
+                                          (pr.discounted_price / nullif(pr.min_qty, 0))) v(unit)
+          WHERE v.unit < med.price * 0.98) END"""
+
+# Over this, a "discount" is nearly always a misread promotion, not a deal.
+PROMO_MAX_PERCENT = 80
+
+
+def promo_discount_sql(where: str) -> str:
+    return f"""
+        WITH med AS MATERIALIZED (
+            SELECT p.chain_id, p.item_code,
+                   round((percentile_cont(0.5) WITHIN GROUP (ORDER BY u.agorot) / 100.0)::numeric, 2)
+                       AS price
+            FROM products p CROSS JOIN LATERAL unnest(p.prices) AS u(agorot)
+            WHERE (p.chain_id, p.item_code) IN
+                  (SELECT chain_id, item_codes[1] FROM promotions pr WHERE {where})
+            GROUP BY p.chain_id, p.item_code)
+        UPDATE promotions pr SET regular_price = med.price,
+               percent_off = CASE
+                   WHEN med.price <= 0 THEN NULL
+                   WHEN 100 * (1 - ({PROMO_UNIT_SQL}) / med.price)
+                        BETWEEN 0.05 AND {PROMO_MAX_PERCENT}
+                   THEN round(100 * (1 - ({PROMO_UNIT_SQL}) / med.price), 1) END
+        FROM med
+        WHERE {where} AND med.chain_id = pr.chain_id AND med.item_code = pr.item_codes[1]"""
+
+
 def set_promo_discounts(cur, chain_id: str) -> None:
-    """Compare each promotion's price per unit (discounted_price / min_qty)
-    with the chain's median shelf price of its first item. percent_off stays
-    empty when the numbers don't make sense (over 90%, usually a weighed item
-    or a bundle of different products). One pass over the chain's products,
-    so it stays fast for chains with many promotions and stores."""
+    """Compare each promotion's price of one unit (PROMO_UNIT_SQL) with the
+    chain's median shelf price of its first item. percent_off stays empty
+    when the numbers don't make sense. One pass over the chain's products, so
+    it stays fast for chains with many promotions and stores."""
     # The rows were just copied in: without fresh statistics the planner
     # expects one promotion and re-computes the medians for every row.
     cur.execute("ANALYZE promotions")
-    cur.execute(
-        """WITH med AS MATERIALIZED (
-               SELECT p.item_code,
-                      round((percentile_cont(0.5) WITHIN GROUP (ORDER BY u.agorot) / 100.0)::numeric, 2)
-                          AS price
-               FROM products p CROSS JOIN LATERAL unnest(p.prices) AS u(agorot)
-               WHERE p.chain_id = %(chain)s
-                 AND p.item_code IN (SELECT item_codes[1] FROM promotions WHERE chain_id = %(chain)s)
-               GROUP BY p.item_code)
-           UPDATE promotions pr SET regular_price = med.price,
-                  percent_off = CASE
-                      WHEN pr.discounted_price IS NULL OR med.price <= 0 THEN NULL
-                      WHEN 100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
-                                  / med.price) BETWEEN 0.05 AND 90
-                      THEN round(100 * (1 - pr.discounted_price / greatest(coalesce(pr.min_qty, 1), 1)
-                                        / med.price), 1) END
-           FROM med
-           WHERE pr.chain_id = %(chain)s AND med.item_code = pr.item_codes[1]""",
-        {"chain": chain_id},
-    )
+    cur.execute(promo_discount_sql("pr.chain_id = %(chain)s"), {"chain": chain_id})
 
 
 # --------------------------------------------------------------------------- orchestration
