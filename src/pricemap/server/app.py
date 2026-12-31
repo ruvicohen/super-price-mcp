@@ -753,8 +753,12 @@ def compare_basket(
                 WHERE fit <= greatest(best, 1)),
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
             target AS (
-                SELECT f.idx, coalesce(max(g.size),
-                       mode() WITHIN GROUP (ORDER BY f.size) FILTER (WHERE f.fit = f.best)) AS size
+                -- no target size when most matches have none (eggs: "12 יח")
+                SELECT f.idx, coalesce(max(g.size), CASE
+                       WHEN 2 * count(f.size) FILTER (WHERE f.fit = f.best)
+                            >= count(*) FILTER (WHERE f.fit = f.best)
+                       THEN mode() WITHIN GROUP (ORDER BY f.size) FILTER (WHERE f.fit = f.best)
+                       END) AS size
                 FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
             sized AS (
                 SELECT f.*, t.size AS target_size,
