@@ -716,10 +716,23 @@ def compare_basket(
         match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, f"b{i}",
                            code_col="p.item_code", excludes=excludes)
         rank = _rank_sql(groups, "p.item_name", params, f"r{i}")
+        rank_q = _rank_sql(groups, "q.item_name", params, f"r{i}")
+        # The same barcode in every chain: one chain's name can mislead
+        # ("ביצים דק 200 גר' (נודלס)" is "אטריות ביצים" elsewhere), so the fit
+        # is the median over the chains' names (the worse one on a tie), and a size missing from this
+        # name is taken from the others ("חלב 3% 500" is 500 ml elsewhere).
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
-                       p.unit_qty, x.store_id, x.agorot, {rank} AS fit, {SIZE_SQL} AS size
+                       p.unit_qty, x.store_id, x.agorot,
+                       coalesce(cf.fit, {rank}) AS fit, coalesce({SIZE_SQL}, cf.size) AS size
                 FROM products p JOIN area_chain ac USING (chain_id)
+                LEFT JOIN LATERAL (
+                    SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
+                           mode() WITHIN GROUP (ORDER BY item_size(q.item_name, q.quantity,
+                                                                   q.unit_qty)) AS size
+                    FROM products q
+                    WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
+                    HAVING count(*) > 1) cf ON true
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND {match}""")
     if not selects:

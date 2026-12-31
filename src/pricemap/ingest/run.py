@@ -500,7 +500,8 @@ def load_promotions(conn, chain_id: str, promos: dict[str, tuple], today: date) 
 
 
 # "3 ב20.9", "4ב10", "2 ב-10": N units for P shekels.
-PROMO_N_FOR_P = r"(\d+(?:\.\d+)?)\s*ב\s*-?\s*(\d+(?:\.\d+)?)"
+# The LAST one counts: "קערית 3 ב3 ב10" is 3 for 10.
+PROMO_N_FOR_P = r"^.*(?:^|[^\d.])(\d+(?:\.\d+)?)\s*ב\s*-?\s*(\d+(?:\.\d+)?)"
 
 # The promotion's price of ONE unit (one kg for weighed items). Chains fill
 # DiscountedPrice either per unit or for the whole minimum quantity (3 units,
@@ -711,10 +712,9 @@ CHAIN_TIMEOUT_MIN = int(os.environ.get("CHAIN_TIMEOUT_MIN", "30"))
 
 
 def _child(queue, scraper: str, dry_run: bool, from_dir, today: date) -> None:
-    import faulthandler
-
-    # If a chain takes long, print where it is every 5 minutes (to the job log).
-    faulthandler.dump_traceback_later(300, repeat=True, file=sys.stderr)
+    # No faulthandler.dump_traceback_later here: dumping the stack from its
+    # watchdog thread while the main thread was in C code crashed Shufersal's
+    # run (exit code -11, 2026-12-29).
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     notes = _WarningCollector()
     logging.getLogger().addHandler(notes)

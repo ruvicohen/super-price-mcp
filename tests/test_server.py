@@ -203,6 +203,8 @@ def test_basket_weaker_match_is_flagged(loaded):
     ("ספרינג 3 ב-20ש\"ח", 3, 20, 8.90, 6.667),       # bundle price
     ("כתף בקר 200 גר ב 26", 0.2, 26, 150, 130),       # per kg
     ("קטיף 2.90 אבוקדו", 0.1, 2.90, 12.90, 2.90),     # per kg already
+    ("קערית אובלית 3 ב3 ב10", 3, 3.33, 4.90, 3.333),  # the last "N ב P"
+    ("קינדר 10ב20", 10, 20, 5, 2),
     ("200ב30 גבינת גאודה", 0.2, 30, 149, 150),         # grams in the text
     ("עוף בגריל קבל 50% הנחה תפוח אדמה", 10, 69, 69, 6.9),  # cut by the 80% cap later
     ("קנה ב-100 קבל", 1, 69, 69, None),               # shelf price: no discount
@@ -217,3 +219,32 @@ def test_promo_unit_price(loaded, desc, min_qty, dp, shelf, unit):
             "%s::numeric AS discounted_price) pr, (SELECT %s::numeric AS price) med",
             (desc, min_qty, dp, shelf)).fetchone()[0]
     assert (got is None) if unit is None else abs(float(got) - unit) < 0.01
+
+
+def test_basket_uses_the_barcode_in_other_chains(loaded):
+    """A name that starts with the line can still be another product: the
+    same barcode's names in other chains decide ("ביצים דק (נודלס)")."""
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chains = dict(conn.execute(
+            "SELECT scraper, chain_id FROM chains").fetchall())
+        stores = dict(conn.execute(
+            "SELECT c.scraper, min(s.store_id) FROM stores s JOIN chains c USING (chain_id) "
+            "GROUP BY 1").fetchall())
+        rows = [("SHUFERSAL", "7290099900001", "ביצים M 12 יח", 1490),
+                ("SHUFERSAL", "7290011587758", "ביצים דק 200 גר' (נודלס)", 590),
+                ("RAMI_LEVY", "7290011587758", "אטריות ביצים דקות 200 גרם", 550),
+                ("RAMI_LEVY", "7290099900002", "נודלס דק 200 גרם", 500)]
+        for scraper, code, name, agorot in rows:
+            conn.execute(
+                "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+                "min_price, max_price, stores_count, seen_on) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, 1, current_date) ON CONFLICT DO NOTHING",
+                (chains[scraper], code, name, [stores[scraper]], [agorot], agorot / 100,
+                 agorot / 100))
+        conn.commit()
+    basket = app.compare_basket(["ביצים -L"], chain="SHUFERSAL")
+    names = [b["lines"][0]["item_name"] for b in basket["full_baskets"]]
+    assert "ביצים דק 200 גר' (נודלס)" not in names and "ביצים M 12 יח" in names
