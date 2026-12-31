@@ -728,8 +728,9 @@ def compare_basket(
                 FROM products p JOIN area_chain ac USING (chain_id)
                 LEFT JOIN LATERAL (
                     SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
-                           mode() WITHIN GROUP (ORDER BY item_size(q.item_name, q.quantity,
-                                                                   q.unit_qty)) AS size
+                           -- from the names only: unit fields lie ("12 eggs" as 12 kg)
+                           mode() WITHIN GROUP (ORDER BY item_size(q.item_name, NULL, NULL))
+                               AS size
                     FROM products q
                     WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
                     HAVING count(*) > 1) cf ON true
@@ -763,7 +764,9 @@ def compare_basket(
                 FROM fitting f JOIN target t USING (idx)),
             best AS (
                 SELECT DISTINCT ON (idx, chain_id, store_id) *
-                FROM sized ORDER BY idx, chain_id, store_id, size_class, fit, agorot, item_name)
+                -- a product of the right size beats one whose size is unknown
+                FROM sized ORDER BY idx, chain_id, store_id, size_class, fit,
+                                    (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
             SELECT b.*, c.name AS chain_name, s.name AS store_name, s.city, s.address
             FROM best b JOIN chains c USING (chain_id)
             LEFT JOIN stores s ON s.chain_id = b.chain_id AND s.store_id = b.store_id""",
