@@ -40,7 +40,7 @@ JOB=price-ingest-israel
 # Chains whose sites refuse servers outside Israel or stall from GitHub; the
 # rest run in GitHub Actions (config/tracked.yaml excludes these).
 CHAINS="${CHAINS:-HAZI_HINAM NETIV_HASED SUPER_PHARM YAYNO_BITAN_AND_CARREFOUR \
-VICTORY_NEW_SOURCE MAHSANI_ASHUK_NEW_SOURCE HET_COHEN_NEW_SOURCE YELLOW}"
+VICTORY_NEW_SOURCE MAHSANI_ASHUK_NEW_SOURCE HET_COHEN_NEW_SOURCE}"
 
 gcloud config set project "$PROJECT"
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
