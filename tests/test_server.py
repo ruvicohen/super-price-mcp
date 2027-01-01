@@ -270,7 +270,7 @@ def test_tools_by_caller(loaded):
     assert app.data_status()["chains"]
 
 
-def test_barcode_names_sub_chains_and_units(loaded):
+def test_barcode_names_and_sub_chains(loaded):
     import psycopg
 
     app = loaded
@@ -302,5 +302,3 @@ def test_barcode_names_sub_chains_and_units(loaded):
     assert found[0]["price_date"]
     assert len(app.find_stores(chain="יש חסד")) == 1  # the sub-chain only
     assert len(app.find_stores(chain="שופרסל")) == 2
-    paper = app.find_products("נייר טואלט")["results"][0]
-    assert paper["price_per_unit"] == 1.0

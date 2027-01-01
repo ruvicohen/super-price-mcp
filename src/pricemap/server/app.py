@@ -552,8 +552,6 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
                        p.quantity, p.unit_qty, {SIZE_SQL} AS size, p.min_price, p.max_price,
                        p.seen_on AS price_date,
                        round(p.min_price * 1000 / NULLIF({SIZE_SQL}, 0), 2) AS price_per_liter_or_kg,
-                       round(p.min_price / NULLIF({COUNT_SQL}, 0), 2) AS price_per_unit,
-                       round(p.min_price / NULLIF({METERS_SQL}, 0), 2) AS price_per_meter,
                        p.stores_count AS stores, {rank} AS fit
                 FROM products p JOIN chains c USING (chain_id)
                 WHERE {CHAIN_FILTER} AND {match}
@@ -567,8 +565,6 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
                    min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
                    round(min(x.agorot) * 10.0 / NULLIF(min({SIZE_SQL}), 0), 2)
                        AS price_per_liter_or_kg,
-                   round(min(x.agorot) / 100.0 / NULLIF(min({COUNT_SQL}), 0), 2) AS price_per_unit,
-                   round(min(x.agorot) / 100.0 / NULLIF(min({METERS_SQL}), 0), 2) AS price_per_meter,
                    max(p.seen_on) AS price_date,
                    count(*) AS stores,
                    (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
@@ -711,8 +707,6 @@ SIZE_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(מיליליטר|ליטרים|ליטר|קילוגרם|קילו|גרם|מ\"ל|מ'ל|מל|ק\"ג|ק'ג|קג|גר|ל'|ג'|ל|ג)(?![א-ת])")
 SIZE_THOUSANDS = {"ליטר", "ליטרים", "ל", "ל'", "קילוגרם", "קילו", 'ק"ג', "ק'ג", "קג"}
 SIZE_SQL = "item_size(p.item_name, p.quantity, p.unit_qty)"
-COUNT_SQL = "item_count(p.item_name, p.quantity, p.unit_qty)"
-METERS_SQL = "item_meters(p.item_name, p.quantity, p.unit_qty)"
 
 
 def _line_size(text: str) -> tuple[str, float | None]:
@@ -797,7 +791,6 @@ def compare_basket(
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
-                       {COUNT_SQL} AS units, {METERS_SQL} AS meters,
                        coalesce(cf.fit, {rank}) AS fit, coalesce({SIZE_SQL}, cf.size) AS size
                 FROM products p JOIN area_chain ac USING (chain_id)
                 LEFT JOIN LATERAL (
@@ -870,9 +863,6 @@ def compare_basket(
             "item_code": r["item_code"], "size": r["size"],
             "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
             "price_date": r["price_date"]}
-        for field, amount in (("price_per_unit", r["units"]), ("price_per_meter", r["meters"])):
-            if amount:
-                st["lines"][r["idx"]][field] = round(r["agorot"] / 100 / float(amount), 2)
         if r["fit"] > r["best"]:
             # Other stores have a name that starts with the line ("ביצים
             # L"); here only a name that has it later ("אטריות ביצים"):

@@ -187,22 +187,6 @@ SELECT CASE WHEN s > 0 AND s < 100000 THEN round(s, 1) END FROM (SELECT COALESCE
     END) AS s) x
 $f$;
 
--- How many units a pack holds ("12 יח", "32 גלילים", unit field "יחידות").
-CREATE OR REPLACE FUNCTION item_count(name text, qty numeric, unit text) RETURNS numeric
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
-SELECT CASE WHEN n > 1 AND n <= 1000 THEN n END FROM (SELECT COALESCE(
-    (regexp_match(name, '(\d+)\s*(?:יחידות|יחידה|יח''|יח|גלילים|גליל|רולים|שקיות|כמוסות|טבליות|קפסולות|מגבונים|חיתולים|טיטולים|כביסות|זוגות|ביצים)(?![א-ת])'))[1]::numeric,
-    CASE WHEN unit IN ('יחידות', 'יחידה', 'יח''', 'יח') THEN qty END) AS n) x
-$f$;
-
--- Length in meters ("30 מטר", "20 מ'").
-CREATE OR REPLACE FUNCTION item_meters(name text, qty numeric, unit text) RETURNS numeric
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
-SELECT CASE WHEN m > 0 AND m <= 10000 THEN m END FROM (SELECT COALESCE(
-    (regexp_match(name, '(\d+(?:\.\d+)?)\s*(?:מטרים|מטר|מ'')(?![א-ת])'))[1]::numeric,
-    CASE WHEN unit IN ('מטר', 'מטרים', 'מ''') THEN qty END) AS m) x
-$f$;
-
 CREATE TABLE IF NOT EXISTS ingest_runs (
     id            BIGSERIAL PRIMARY KEY,
     chain         TEXT NOT NULL,
