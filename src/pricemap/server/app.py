@@ -629,7 +629,7 @@ PACK_WORDS = ("מארז", "מארזי", "ארוז", "ארוזות", "שישיי�
 
 
 def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: str = "r",
-              lift: bool = True) -> str:
+              lift: bool = False) -> str:
     """How well a name fits, 0 best. Product names start with what the
     product is ("שמן קנולה 1 ליטר", but "סרדינים בשמן סויה"), so:
     0 = the name starts with the word as a whole word ("חלב 3%"),
@@ -687,7 +687,9 @@ def _lift_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
         for wi, word in enumerate(group[1:]):
             forms = list(word) + [f for f in _number_forms(word[0]) if f not in word]
             key = f"{name}_{gi}_l{wi}"
-            params[key] = "(^|[^א-תA-Za-z])(" + "|".join(re.escape(f) for f in forms) + ")"
+            params[key] = ("(^|\\D)" + re.escape(word[0]) + "(\\D|$)" if word[0].isdigit()
+                           # a number may touch a word ("ארוזות12 יח")
+                           else "(^|[^א-תA-Za-z])(" + "|".join(re.escape(f) for f in forms) + ")")
             others.append(f"{column} ~* %({key})s")
         cases.append(f"CASE WHEN {' AND '.join(others)} THEN 0 ELSE 1 END" if others else "0")
     return f"LEAST({', '.join(cases)})" if cases else "0"
