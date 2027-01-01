@@ -63,6 +63,12 @@ CASES = [
  (["שמן זית"], "באר שבע", [("olive oil, not canola", lambda r, t: none_of(names(r, 0, 5), ["קנולה"]))]),
  (["תפוח"], "רחובות", [("apple/potato warning or real apples", lambda r, t: amb(r, "תפוח") or none_of(names(r, 0), ["אדמה"]))]),
  (["סוכר"], "ירושלים", [("no brand warning on sugar", lambda r, t: not amb(r, "סוכר"))]),
+ (["נייר טואלט"], "ירושלים", [("wet paper warned", lambda r, t: amb(r, "נייר טואלט") or none_of(names(r, 0), ["לח"]))]),
+ (["תפוח"], "ירושלים", [("potatoes warned", lambda r, t: amb(r, "תפוח") or none_of(names(r, 0), ["אדמה"]))]),
+ (["תפוח"], "תל אביב", [("potatoes warned", lambda r, t: amb(r, "תפוח") or none_of(names(r, 0), ["אדמה"]))]),
+ (["נייר טואלט"], "אשדוד", [("wet paper warned", lambda r, t: amb(r, "נייר טואלט") or none_of(names(r, 0), ["לח"]))]),
+ (["בצל"], "חולון", [("green onion warned", lambda r, t: amb(r, "בצל") or none_of(names(r, 0), ["ירוק"]))]),
+ (["עגבניות"], "תל אביב", [("no warning on tomatoes", lambda r, t: not amb(r, "עגבניות"))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
