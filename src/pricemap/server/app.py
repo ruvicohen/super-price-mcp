@@ -643,6 +643,15 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
         plurals = _number_forms(group[0][0]) if group[0] else []
         construct = _construct_form(group[0][0]) if group[0] else []
         alts = list(group[0]) + [f for f in plurals + construct if f not in group[0]]
+        # The line's other words must start a word of the name: "שמן זית" is
+        # not "שמן קנולה עץ הזית" (זית only inside "הזית"); such names rank 1.
+        others = []
+        for wi, word in enumerate(group[1:]):
+            forms = list(word) + [f for f in _number_forms(word[0]) if f not in word]
+            key = f"{name}_{gi}_o{wi}"
+            params[key] = "(^|[^א-תA-Za-z])(" + "|".join(re.escape(f) for f in forms) + ")"
+            others.append(f"{column} ~* %({key})s")
+        lift = f"CASE WHEN {' AND '.join(others)} THEN 0 ELSE 1 END" if others else None
         for ai, alt in enumerate(alts):
             key = f"{name}_{gi}_{ai}"
             params[key] = alt.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -654,9 +663,10 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
             top = "0.5" if alt in plurals else "0"
             if alt in construct:
                 params[key + "w"] = "^" + re.escape(alt) + "\\s+[א-תA-Za-z]"
-            cases.append(f"CASE WHEN {column} ~* %({key}w)s THEN {top} "
-                         f"WHEN {column} ILIKE %({key})s || '%%' THEN 0.5 "
-                         f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
+            case = (f"CASE WHEN {column} ~* %({key}w)s THEN {top} "
+                    f"WHEN {column} ILIKE %({key})s || '%%' THEN 0.5 "
+                    f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
+            cases.append(f"GREATEST({case}, {lift})" if lift else case)
     if not cases:
         return "2"
     # the cleaned name once per row, not once per alternative
@@ -998,6 +1008,7 @@ def compare_basket(
                 SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
                        (p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
+                       (p.plain = ANY(%(x{i})s)) AS plain_eq,
                        CASE WHEN p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
                             ELSE coalesce(cf.fit, p.own) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
@@ -1143,7 +1154,7 @@ def compare_basket(
             **({"_weighted": True} if r["is_weighted"] else {}),
             "price_date": r["price_date"]}
         if (targets.get(r["idx"]) is None and exact_share.get(r["idx"], 0) >= 0.25
-                and not r["exact"]):
+                and not r["exact"] and not r["plain_eq"]):
             # only for lines with no size to compare (fresh produce is sold
             # by weight): a sized line is already compared at one size
             # Other stores sell the plain product ("מלפפון"); here only
@@ -1153,7 +1164,7 @@ def compare_basket(
                 "many stores here sell a product named just this line; this store "
                 "only has another kind of it")
         elif (targets.get(r["idx"]) is None and float(r["w_share"] or 0) >= 0.5
-              and not r["is_weighted"]):
+              and not r["is_weighted"] and not r["exact"] and not r["plain_eq"]):
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
                 "many stores here sell this line by weight (fresh); this store "
@@ -1284,6 +1295,7 @@ def compare_basket(
     # Judged on every store and again on the baskets the answer shows (the
     # ranked full ones and the first to check): either one is enough.
     line_med_ils = {i: float(m) / 100 for i, m in line_median.items() if m}
+    plain_med_ils = {i: float(m) / 100 for i, m in plain_median.items() if m}
     unsized_set = set(unsized)
     ambiguous = {}
     for i, group in [(i, g) for g in (full + unsure, full[:max(1, min(int(max_stores), 30))] + unsure[:5])
@@ -1301,8 +1313,13 @@ def compare_basket(
         total_l = sum(len(v) for v in nxt.values())
         big = sorted(((len(v), w) for w, v in nxt.items()
                       if w and len(v) >= max(3, 0.25 * total_l)), reverse=True)
+        med = lambda v: sorted(v)[len(v) // 2]  # noqa: E731
         if len(big) >= 2:
-            ambiguous[lines[i]["item"]] = {w: c for c, w in big}
+            # two kinds at clearly different prices; brands or shapes of one
+            # product (סוגת / לבן, pasta shapes) cost about the same
+            prices = [med(nxt[w]) for _, w in big]
+            if min(prices) and max(prices) / min(prices) >= 1.4:
+                ambiguous[lines[i]["item"]] = {w: c for c, w in big}
         elif big:
             # one next word ("תפוח אדמה") against many others ("תפוח עץ",
             # "תפוח ברשת"), at clearly different prices
@@ -1321,6 +1338,14 @@ def compare_basket(
                     and c1 >= 0.5 * total_l and lm and mine[len(mine) // 2] < 0.5 * lm):
                 ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest),
                                                "usual price of the line's products": lm}
+            # most stores picked one kind ("תפוח אדמה") while products named
+            # just the line ("תפוח ברשת") exist here at a clearly other price
+            pm = plain_med_ils.get(i)
+            if (lines[i]["item"] not in ambiguous and w1 and i in unsized_set
+                    and c1 >= 0.5 * total_l and pm and mine[len(mine) // 2]
+                    and max(pm, mine[len(mine) // 2]) / min(pm, mine[len(mine) // 2]) >= 1.4):
+                ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest),
+                                               "price of products named just the line": pm}
     for st in full + unsure:
         for l in st["lines"]:
             if l["item"] in ambiguous:
