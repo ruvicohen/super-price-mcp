@@ -424,4 +424,15 @@ def test_zero_price_is_no_price(loaded):
         assert got[:2] == [None, None] and float(got[2]) == 80
         conn.commit()
     assert app.find_products("זזזבדיקה")["results"] == []
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        ids = [r[0] for r in conn.execute(
+            "SELECT store_id FROM stores WHERE chain_id = %s", (chain,)).fetchall()]
+        # one wrong high price must not hide the right ones
+        conn.execute(
+            "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+            "min_price, max_price, stores_count, seen_on) "
+            "VALUES (%s, '7290099966663', 'זזזיקר בדיקה', %s, %s, 15, 119.9, 2, current_date) "
+            "ON CONFLICT DO NOTHING", (chain, ids[:2], [1500, 11990]))
+        conn.commit()
+    assert app.find_products("זזזיקר")["results"][0]["min_price"] == 15
     assert app.compare_basket(["זזזבדיקה"], chain="RAMI_LEVY")["full_baskets"] == []

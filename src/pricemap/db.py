@@ -196,6 +196,21 @@ SELECT CASE WHEN s > 0 AND s < 100000 THEN round(s, 1) END FROM (SELECT CASE
     END) END AS s) x
 $f$;
 
+-- The size most chains give a barcode (-1 = most give none). Jars and cans:
+-- some chains publish the drained weight, others the net weight; when a
+-- larger size up to twice the common one is given by 2+ chains, it wins,
+-- so price per kg compares the same kind of weight.
+CREATE OR REPLACE FUNCTION barcode_size(code text) RETURNS numeric
+LANGUAGE sql STABLE PARALLEL SAFE AS $f$
+WITH z AS (SELECT coalesce(item_size(q.item_name, q.quantity, q.unit_qty), -1) AS sz
+           FROM products q WHERE q.item_code = code),
+     g AS (SELECT sz, count(*) AS n FROM z GROUP BY sz),
+     m AS (SELECT sz FROM g ORDER BY n DESC, sz LIMIT 1)
+SELECT coalesce((SELECT max(g.sz) FROM g, m
+                 WHERE m.sz > 0 AND g.n >= 2 AND g.sz > m.sz AND m.sz >= 0.5 * g.sz),
+                (SELECT sz FROM m))
+$f$;
+
 CREATE TABLE IF NOT EXISTS ingest_runs (
     id            BIGSERIAL PRIMARY KEY,
     chain         TEXT NOT NULL,

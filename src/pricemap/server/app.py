@@ -315,18 +315,24 @@ SPLIT_SUB_CHAINS = ("יש חסד", "יש בשכונה")
 CHAIN_NAME = "(CASE WHEN s.sub_chain = ANY(%(split_subs)s) THEN s.sub_chain ELSE c.name END)"
 STORE_FILTER = "(%(store_ids)s::int[] IS NULL OR x.store_id = ANY(%(store_ids)s))"
 
+# A tenth of the product's median store price (0 when no price is that low):
+# a store price under it is a placeholder. The median, not the highest, so
+# one wrong high price cannot hide the right ones.
+PRICE_MED = ("(CASE WHEN p.min_price * 10 >= p.max_price THEN 0 ELSE "
+             "(SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY v) FROM unnest(p.prices) v WHERE v > 10) END)")
 # Every store price of the matching products, one row per product and store.
 STORE_PRICES = """
     FROM products p
     JOIN chains c USING (chain_id)
     CROSS JOIN LATERAL (SELECT * FROM unnest(p.store_ids, p.prices) AS u(store_id, agorot)
-                        WHERE u.agorot > 10 AND u.agorot * 10 >= p.max_price * 100) x
-    -- 0.10 or less, or under a tenth of the same product top price: a placeholder
+                        WHERE u.agorot > 10 AND u.agorot * 10 >= """ + PRICE_MED + """) x
+    -- 0.10 or less, or under a tenth of the product's median price: a placeholder
     LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
 """
 # The lowest real price (10 agorot or more) of a packed row.
 MIN_PRICE = ("(CASE WHEN p.min_price > 0.1 AND p.min_price * 10 >= p.max_price THEN p.min_price ELSE "
-             "(SELECT min(v) FROM unnest(p.prices) v WHERE v > 10 AND v * 10 >= p.max_price * 100) / 100.0 END)")
+             "(SELECT min(v) FROM unnest(p.prices) v WHERE v > 10 AND v * 10 >= " + PRICE_MED
+             + ") / 100.0 END)")
 
 
 def _codes(item_codes: list[str]) -> list[str]:
@@ -591,8 +597,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     rank_q = _rank_sql(groups, "q.item_name", params, "rq")
     consensus = f"""LEFT JOIN LATERAL (
             SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
-                   CASE WHEN count(*) > 2 THEN mode() WITHIN GROUP (ORDER BY coalesce(
-                       item_size(q.item_name, q.quantity, q.unit_qty), -1)) END AS size
+                   CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size
             FROM products q WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
             HAVING count(*) > 1) cf ON true"""
     # The size most chains give the barcode (-1 = most give none): one chain's
@@ -885,14 +890,13 @@ def compare_basket(
                     SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
                            -- the size most chains give it (-1 = none): one chain's
                            -- unit fields or "30 ג" (rolls) must not set it
-                           CASE WHEN count(*) > 2 THEN mode() WITHIN GROUP (ORDER BY coalesce(
-                               item_size(q.item_name, q.quantity, q.unit_qty), -1)) END AS size
+                           CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size
                     FROM products q
                     WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
                     HAVING count(*) > 1) cf ON true
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot > 10
-                  AND x.agorot * 10 >= p.max_price * 100
+                  AND x.agorot * 10 >= {PRICE_MED}
                   AND {match}""")
     if not selects:
         raise ToolError("No search words in items")
@@ -1364,7 +1368,7 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
                 JOIN chains c ON c.chain_id = p.chain_id
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
-                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot > 10 AND x.agorot * 10 >= p.max_price * 100
+                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot > 10 AND x.agorot * 10 >= {PRICE_MED}
             )
             SELECT w.item_code, w.label,
                    min(sp.item_name) AS item_name,
