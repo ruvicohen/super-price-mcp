@@ -953,19 +953,22 @@ def compare_basket(
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
                        (pn.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
                        CASE WHEN pn.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
-                            ELSE coalesce(cf.fit, {rank}) END AS fit,
+                            ELSE coalesce(cf.fit, pn.own) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
                            AS size
                 FROM products p JOIN area_chain ac USING (chain_id)
+                CROSS JOIN LATERAL (SELECT {PLAIN_NAME} AS plain, {rank} AS own) pn
+                -- the other chains' names only for names that start with the
+                -- line: a later word ("שוקולד חלב") stays a side match anyway,
+                -- and skipping those is most of the work for common words
                 LEFT JOIN LATERAL (
                     SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
                            -- the size most chains give it (-1 = none): one chain's
                            -- unit fields or "30 ג" (rolls) must not set it
                            CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size
                     FROM products q
-                    WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
+                    WHERE q.item_code = p.item_code AND length(p.item_code) >= 8 AND pn.own < 1
                     HAVING count(*) > 1) cf ON true
-                CROSS JOIN LATERAL (SELECT {PLAIN_NAME} AS plain) pn
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot > 10
                   AND x.agorot * 10 >= {PRICE_MED}
