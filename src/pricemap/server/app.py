@@ -983,11 +983,15 @@ def compare_basket(
                                       bool_or(exact) OVER (PARTITION BY idx) AS any_exact
                                FROM cand) c
                 WHERE fit <= greatest(best, 1)),
-            -- share of the stores that sell a good match by weight (fresh)
+            -- share of the stores whose cheapest good match is sold by weight
+            -- (fresh "פלפל"); stores that also sell fish by weight still pick
+            -- a tuna can first, so tuna keeps its size
             wshare AS (
                 SELECT idx, avg(w::int) AS w_share FROM (
-                    SELECT idx, chain_id, store_id, bool_or(coalesce(is_weighted, false)) AS w
-                    FROM fitting0 WHERE fit = best GROUP BY 1, 2, 3) z
+                    SELECT DISTINCT ON (idx, chain_id, store_id) idx,
+                           coalesce(is_weighted, false) AS w
+                    FROM fitting0 WHERE fit = best
+                    ORDER BY idx, chain_id, store_id, agorot) z
                 GROUP BY idx),
             fitting AS (SELECT f.*, ws.w_share FROM fitting0 f JOIN wshare ws USING (idx)),
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
