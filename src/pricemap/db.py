@@ -178,12 +178,15 @@ ON CONFLICT DO NOTHING;
 CREATE OR REPLACE FUNCTION item_size(name text, qty numeric, unit text) RETURNS numeric
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
 SELECT CASE WHEN s > 0 AND s < 100000 THEN round(s, 1) END FROM (SELECT COALESCE(
-    (SELECT CASE WHEN m[2] IN ('ליטר', 'ליטרים', 'ל', 'ל''', 'קילוגרם', 'קילו', 'ק"ג', 'ק''ג', 'קג')
+    (SELECT CASE WHEN m[2] IN ('ליטר', 'ליטרים', 'ל', 'ל''', 'קילוגרם', 'קילוגרמים', 'קילו',
+                               'ק"ג', 'ק''ג', 'ק''''ג', 'קג')
                  THEN m[1]::numeric * 1000 ELSE m[1]::numeric END
      FROM regexp_match(name,
-        '(\d+(?:\.\d+)?)\s*(מיליליטר|ליטרים|ליטר|קילוגרם|קילו|גרם|מ"ל|מ''ל|מל|ק"ג|ק''ג|קג|גר|ל''|ג''|ל|ג)(?![א-ת])') AS m),
-    CASE WHEN unit IN ('מיליליטר', 'מ''ל', 'מל''', 'מ"ל', 'מל', 'סמ"ק', 'גרם', 'גרמים', 'ג"ר') THEN qty
-         WHEN unit IN ('ליטר', 'ליטרים', 'קילוגרם', 'קילוגרמים', 'ק"ג', 'קילו', 'קג', 'KG') THEN qty * 1000
+        '(\d+(?:\.\d+)?)\s*(מיליליטרים|מיליליטר|ליטרים|ליטר|קילוגרמים|קילוגרם|קילו|גרמים|גרם|מ"ל|מ''''ל|מ''ל|מל''|מל|ק"ג|ק''''ג|ק''ג|קג|גר|ל''|ג''|ל|ג)(?![א-ת])') AS m),
+    CASE WHEN unit IN ('מיליליטר', 'מיליליטרים', 'מ''ל', 'מ''''ל', 'מל''', 'מ"ל', 'מל', 'סמ"ק',
+                       'גרם', 'גרמים', 'ג"ר') THEN qty
+         WHEN unit IN ('ליטר', 'ליטרים', 'קילוגרם', 'קילוגרמים', 'ק"ג', 'ק''''ג', 'קילו', 'קג', 'KG')
+              THEN qty * 1000
     END) AS s) x
 $f$;
 

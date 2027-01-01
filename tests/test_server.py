@@ -302,3 +302,13 @@ def test_barcode_names_and_sub_chains(loaded):
     assert found[0]["price_date"]
     assert len(app.find_stores(chain="יש חסד")) == 1  # the sub-chain only
     assert len(app.find_stores(chain="שופרסל")) == 2
+
+
+def test_sizes_with_double_quote_units(loaded):
+    import psycopg
+
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        got = [conn.execute("SELECT item_size(%s, %s::numeric, %s)", args).fetchone()[0]
+               for args in (("XL TEN", 250, "מ''ל"), ("XL 330 מ''ל", None, None),
+                            ("במבה", 80, "גרמים"), ("אורז 1 ק''ג", None, None))]
+    assert [float(g) for g in got] == [250, 330, 80, 1000]

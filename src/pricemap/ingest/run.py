@@ -330,8 +330,10 @@ def _known_chain_id(conn, scraper: str) -> str | None:
         return None
     with conn.cursor() as cur:
         cur.execute("""SELECT chain_id FROM chains WHERE scraper = %s
-                       ORDER BY (SELECT count(*) FROM products p WHERE p.chain_id = chains.chain_id)
-                       DESC LIMIT 1""", (scraper,))
+                       ORDER BY (SELECT max(seen_on) FROM products p
+                                 WHERE p.chain_id = chains.chain_id) DESC NULLS LAST,
+                                (SELECT count(*) FROM products p WHERE p.chain_id = chains.chain_id)
+                                DESC LIMIT 1""", (scraper,))
         row = cur.fetchone()
     return row[0] if row else None
 
@@ -767,6 +769,13 @@ def run(chains: list[str], dry_run: bool, from_dir: Path | None) -> int:
 
         with _connect() as conn:
             init_schema(conn)
+
+        with _connect() as conn:
+            # A run killed from outside (timeout, lost machine) stays "running".
+            conn.execute("""UPDATE ingest_runs SET status = 'failed', finished_at = now(),
+                                   error = 'never finished (the job was stopped)'
+                            WHERE status = 'running' AND started_at < now() - interval '1 day'""")
+            conn.commit()
 
     failures = 0
     for scraper in chains:

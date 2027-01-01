@@ -15,7 +15,7 @@ import re
 import secrets
 import time
 from collections import defaultdict, deque
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -869,12 +869,19 @@ def compare_basket(
             # maybe the same product under a brand, maybe another product.
             st["lines"][r["idx"]]["check"] = True
     full, unsure, partial = [], [], []
+    stale_stores = 0
     for st in stores.values():
         found = st.pop("lines")
         if not st["other_sizes"]:
             del st["other_sizes"]
         st["found"] = f"{len(found)}/{n}"
         total = round(sum(l["line_total"] for l in found.values()), 2)
+        dates = [l["price_date"] for l in found.values() if l.get("price_date")]
+        if dates:
+            st["prices_date"] = min(dates)
+            if date.fromisoformat(min(dates)) < date.today() - timedelta(days=2):
+                st["stale"] = True  # the chain was not updated lately
+                stale_stores += 1
         if len(found) == n:
             st["total"] = total
             st["lines"] = [found[i] for i in sorted(found)]
@@ -919,6 +926,10 @@ def compare_basket(
                  "(check_lines, \"check\": true) only as a weaker name match, e.g. "
                  "\"אטריות ביצים\" for \"ביצים\". Read their item_name: if it is the same "
                  "product, the store belongs in the ranking; if not, it lacks the line.")
+    if stale_stores:
+        hint += (f" {stale_stores} stores have old prices (\"stale\": true, see prices_date): "
+                 "their chain was not updated lately, so tell the user the date and that "
+                 "today's price may differ.")
     if other_size:
         hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
                  "in the line to compare another size.")
