@@ -980,7 +980,9 @@ def compare_basket(
             -- when no store has a real match
             fitting AS (
                 SELECT * FROM (SELECT *, min(fit) OVER (PARTITION BY idx) AS best,
-                                      bool_or(exact) OVER (PARTITION BY idx) AS any_exact
+                                      bool_or(exact) OVER (PARTITION BY idx) AS any_exact,
+                                      avg(CASE WHEN is_weighted THEN 1 ELSE 0 END)
+                                          OVER (PARTITION BY idx) AS w_share
                                FROM cand) c
                 WHERE fit <= greatest(best, 1)),
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
@@ -1004,7 +1006,11 @@ def compare_basket(
             best AS (
                 SELECT DISTINCT ON (idx, chain_id, store_id) *
                 -- a product of the right size beats one whose size is unknown
-                FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact, fit,
+                -- a line with no size that many stores sell by weight (fresh
+                -- "פלפל"): a product sold by weight beats a jar
+                FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
+                                    NOT (target_size IS NULL AND w_share >= 0.25
+                                         AND coalesce(is_weighted, false)), fit,
                                     (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
             , line_med AS (
                 -- the line's median over ALL matching products in the area's
@@ -1063,6 +1069,12 @@ def compare_basket(
             st["lines"][r["idx"]]["check_reason"] = (
                 "many stores here sell a product named just this line; this store "
                 "only has another kind of it")
+        elif (targets.get(r["idx"]) is None and float(r["w_share"] or 0) >= 0.25
+              and not r["is_weighted"]):
+            st["lines"][r["idx"]]["check"] = True
+            st["lines"][r["idx"]]["check_reason"] = (
+                "many stores here sell this line by weight (fresh); this store "
+                "only has a packed kind (a jar, a dried pack...)")
         elif r["fit"] > r["best"]:
             # Other stores have a name that starts with the line ("ביצים
             # L"); here only a name that has it later ("אטריות ביצים"):
@@ -1137,8 +1149,13 @@ def compare_basket(
     for st in [st for st in full if id(st) in cheap_pack]:
         full.remove(st)
         unsure.append(st)
-    full.sort(key=lambda st: st["total"])
-    unsure.sort(key=lambda st: st["total"])
+    # equal totals: fewer lines of another size first, then fresher prices
+    def order(st):
+        other = sum(1 for l in st["lines"] if l.get("other_size_than_line"))
+        day = str(st.get("prices_date") or "")[:10].replace("-", "")
+        return (st["total"], other, -int(day) if day.isdigit() else 0)
+    full.sort(key=order)
+    unsure.sort(key=order)
     for st in full + unsure + partial:
         for l in st.get("lines", []):
             l.pop("_weighted", None)
@@ -1209,8 +1226,7 @@ def compare_basket(
     for st in full + unsure:
         for l in st["lines"]:
             if l["item"] in ambiguous:
-                l["ambiguous"] = ("stores picked different products for this line: "
-                                  + ", ".join(f"{w} ({c})" for w, c in ambiguous[l["item"]].items()))
+                l["ambiguous"] = True  # details once, in ambiguous_lines
     if ambiguous:
         hint += (" ambiguous_lines: the stores picked clearly different products for these "
                  "lines (the word after the line's words, with the number of stores). Ask "
@@ -1247,6 +1263,9 @@ def compare_basket(
         hint += (f" {stale_stores} stores have old prices (\"stale\": true, see prices_date): "
                  "their chain was not updated lately, so tell the user the date and that "
                  "today's price may differ.")
+    if any(l.get("other_size_than_line") for st in full[:10] for l in st["lines"]):
+        hint += (" Lines with other_size_than_line: true are a size other than the line's "
+                 "(within -25%/+30%): check them before naming a winner.")
     if other_size:
         hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
                  "in the line to compare another size.")
