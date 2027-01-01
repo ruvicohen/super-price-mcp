@@ -614,10 +614,10 @@ _UNIT_WORDS = (r"(יחידות|יחידה|יחי|גרם|גרמים|גר|ליטר
 # Whether a product is sold by volume (true), by weight (false) or neither.
 VOLUME_SQL = r"""(CASE
     WHEN p.item_name ~ '\d\s*(מיליליטר|ליטר|מ"ל|מ''ל|מל|ל'')(?![א-ת])'
-         OR p.unit_qty IN ('מיליליטר', 'מיליליטרים', 'מ''ל', 'מ"ל', 'מל', 'ליטר', 'ליטרים', 'סמ"ק')
+         OR p.unit_qty ~* '(ליטר|מיליליטר|^\s*מ\W{0,2}ל\W{0,2}\s*$|סמ"ק|^ml$)'
          THEN true
     WHEN p.item_name ~ '\d\s*(גרם|גר|ג''|ג|ק"ג|ק''ג|קג|קילו)(?![א-ת])'
-         OR p.unit_qty IN ('גרם', 'גרמים', 'ג"ר', 'קילוגרם', 'קילוגרמים', 'ק"ג', 'קילו', 'קג', 'KG')
+         OR p.unit_qty ~* '(גרם|גרמ|^\s*ג\W?ר?\W?\s*$|ק\W?ג|קילו|^kg$|^g$)'
          THEN false END)"""
 
 
