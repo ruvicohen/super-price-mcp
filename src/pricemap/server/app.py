@@ -1296,6 +1296,8 @@ def compare_basket(
     line_med_ils = {i: float(m) / 100 for i, m in line_median.items() if m}
     plain_med_ils = {i: float(m) / 100 for i, m in plain_median.items() if m}
     unsized_set = set(unsized)
+    weighted_pick = {(r["chain_id"], r["store_id"], r["idx"]): bool(r["is_weighted"]) for r in rows
+                     if r["size_class"] != 2}
     ambiguous = {}
     for i, group in [(i, full + unsure) for i in range(n)]:
         if lines[i]["item"] in ambiguous:
@@ -1309,7 +1311,8 @@ def compare_basket(
                     continue
                 after = _next_word(lines[i]["item"], l["item_name"])
                 nxt.setdefault(after, []).append(l["price"])
-                fresh_w.setdefault(after, []).append(bool(l.get("fresh_by_weight")))
+                fresh_w.setdefault(after, []).append(
+                    bool(weighted_pick.get((st["chain_id"], st["store_id"], i))))
         total_l = sum(len(v) for v in nxt.values())
         big = sorted(((len(v), w) for w, v in nxt.items()
                       if w and len(v) >= max(3, 0.25 * total_l)), reverse=True)
@@ -1318,8 +1321,8 @@ def compare_basket(
             # two kinds at clearly different prices; brands or shapes of one
             # product (סוגת / לבן, pasta shapes) cost about the same
             prices = [med(nxt[w]) for _, w in big]
-            # ...or one sold fresh by weight and the other not ("בצל יבש" by
-            # the kilo, "בצל ירוק" a bunch)
+            # ...or one sold by weight and the other not ("בצל יבש" by the
+            # kilo, "בצל ירוק" a bunch)
             kinds = {sum(fresh_w[w]) * 2 >= len(fresh_w[w]) for _, w in big}
             if (min(prices) and max(prices) / min(prices) >= 1.4) or len(kinds) == 2:
                 ambiguous[lines[i]["item"]] = {w: c for c, w in big}
