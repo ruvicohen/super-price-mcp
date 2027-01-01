@@ -436,3 +436,24 @@ def test_zero_price_is_no_price(loaded):
         conn.commit()
     assert app.find_products("זזזיקר")["results"][0]["min_price"] == 15
     assert app.compare_basket(["זזזבדיקה"], chain="RAMI_LEVY")["full_baskets"] == []
+
+
+def test_pack_words_and_plurals_rank_first(loaded):
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chain = conn.execute("SELECT chain_id FROM chains WHERE scraper = 'SHUFERSAL'").fetchone()[0]
+        store = conn.execute("SELECT min(store_id) FROM stores WHERE chain_id = %s", (chain,)).fetchone()[0]
+        for code, name in (("7290099955551", "12 ביצים טריות M"),
+                           ("7290099955552", "שישיית מגבות נייר טאצ")):
+            conn.execute(
+                "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+                "min_price, max_price, stores_count, seen_on) "
+                "VALUES (%s, %s, %s, %s, '{1500}', 15, 15, 1, current_date) ON CONFLICT DO NOTHING",
+                (chain, code, name, [store]))
+        conn.commit()
+    fits = {r["item_name"]: r["fit"] for r in app.find_products("ביצים")["results"]}
+    assert fits["12 ביצים טריות M"] == 0
+    fits = {r["item_name"]: r["fit"] for r in app.find_products("מגבת")["results"]}
+    assert fits.get("שישיית מגבות נייר טאצ") == 0

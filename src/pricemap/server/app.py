@@ -560,6 +560,10 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
     return cond
 
 
+PACK_WORDS = ("מארז", "מארזי", "ארוז", "ארוזות", "שישיית", "שישייה", "רביעיית", "רביעייה",
+              "שלישיית", "זוג", "חבילת", "חבילה", "תריסר", "גליל", "קרטון", "מבצע")
+
+
 def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: str = "r") -> str:
     """How well a name fits, 0 best. Product names start with what the
     product is ("שמן קנולה 1 ליטר", but "סרדינים בשמן סויה"), so:
@@ -567,8 +571,17 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
     0.5 = the first word only starts with it ("חלבה" for "חלב"),
     1 = a later word of the name starts with it, 2 = it is only inside a word."""
     cases = []
+    # Leading numbers and pack words do not name the product ("12 ביצים",
+    # "שישיית מגבות נייר", "מארז 4 טונה"): rank the name without them.
+    column = (f"regexp_replace({column}, '^((\\d\\S*|{'|'.join(PACK_WORDS)})\\s+)+', '')")
     for gi, group in enumerate(groups):
-        for ai, alt in enumerate(group[0]):
+        alts = list(group[0])
+        # Hebrew plurals: "מגבת" -> "מגבות", "טונה" -> "טונות", "גליל" -> "גלילים"
+        for w in group[0][:1]:
+            if re.fullmatch(r"[א-ת]{3,}", w):
+                stem = w[:-1] if w[-1] in "הת" else w
+                alts += [f for f in (stem + "ות", w + "ים") if f not in alts]
+        for ai, alt in enumerate(alts):
             key = f"{name}_{gi}_{ai}"
             params[key] = alt.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params[key + "w"] = "^" + re.escape(alt) + "([^א-תA-Za-z]|$)"
@@ -1000,19 +1013,22 @@ def compare_basket(
     cheap_pack = set()
     for i in unsized_idx:
         item = lines[i]["item"]
-        prices = sorted(l["price"] for st in full for l in st["lines"] if l["item"] == item)
+        prices = sorted(l["price"] for st in full + unsure for l in st["lines"]
+                        if l["item"] == item)
         if len(prices) >= 3:
             med = prices[len(prices) // 2]
-            for st in full:
+            for st in full + unsure:
                 for l in st["lines"]:
                     if l["item"] == item and l["price"] < 0.4 * med:
                         l["check"] = True
                         l["check_reason"] = (f"{l['price']} is under 40% of this line's median "
                                              f"price {med}: maybe a smaller pack")
                         cheap_pack.add(id(st))
+    for st in full + unsure:
+        if id(st) in cheap_pack:
+            st["check_lines"] = [l["item"] for l in st["lines"] if l.get("check")]
     for st in [st for st in full if id(st) in cheap_pack]:
         full.remove(st)
-        st["check_lines"] = [l["item"] for l in st["lines"] if l.get("check")]
         unsure.append(st)
     full.sort(key=lambda st: st["total"])
     unsure.sort(key=lambda st: st["total"])
@@ -1066,7 +1082,7 @@ def compare_basket(
                 c, lo = names.get(l["item_name"], (0, l["price"]))
                 names[l["item_name"]] = (c + 1, min(lo, l["price"]))
     # most used first, with the number of stores that got it
-    in_shown = {l.get("item_name") for st in shown for l in st["lines"]}
+    in_shown = {l.get("item_name") for st in shown + unsure[:5] for l in st["lines"]}
     out = {}
     for k, v in variants.items():
         if len(v) < 2:
