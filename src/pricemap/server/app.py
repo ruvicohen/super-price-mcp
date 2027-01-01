@@ -947,8 +947,15 @@ def compare_basket(
                 -- a product of the right size beats one whose size is unknown
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, fit,
                                     (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
-            SELECT b.*, {CHAIN_NAME} AS chain_name, s.name AS store_name, s.city, s.address, s.sub_chain
-            FROM best b JOIN chains c USING (chain_id)
+            , line_med AS (
+                -- the line's median over ALL matching products in the area's
+                -- stores, not only each store's cheapest: a cheap kind picked
+                -- everywhere (wet toilet paper) cannot pull it down
+                SELECT idx, percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) AS line_median
+                FROM fitting WHERE fit = best GROUP BY idx)
+            SELECT b.*, lm.line_median, {CHAIN_NAME} AS chain_name, s.name AS store_name,
+                   s.city, s.address, s.sub_chain
+            FROM best b JOIN line_med lm USING (idx) JOIN chains c USING (chain_id)
             LEFT JOIN stores s ON s.chain_id = b.chain_id AND s.store_id = b.store_id""",
         params,
     )
@@ -1011,18 +1018,17 @@ def compare_basket(
     # median price in the full baskets sends the basket to baskets_to_check.
     unsized_idx = [i for i in range(n) if i in targets and targets[i] is None]
     cheap_pack = set()
+    line_median = {r["idx"]: r["line_median"] for r in rows}
     for i in unsized_idx:
         item = lines[i]["item"]
-        prices = sorted(l["price"] for st in full + unsure for l in st["lines"]
-                        if l["item"] == item)
-        if len(prices) >= 3:
-            med = prices[len(prices) // 2]
+        if line_median.get(i):
+            med = float(line_median[i]) / 100
             for st in full + unsure:
                 for l in st["lines"]:
                     if l["item"] == item and l["price"] < 0.4 * med:
                         l["check"] = True
-                        l["check_reason"] = (f"{l['price']} is under 40% of this line's median "
-                                             f"price {med}: maybe a smaller pack")
+                        l["check_reason"] = (f"{l['price']} is under 40% of the median price {med} "
+                                             "of this line's products here: maybe a smaller pack")
                         cheap_pack.add(id(st))
     for st in full + unsure:
         if id(st) in cheap_pack:
