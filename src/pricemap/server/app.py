@@ -968,7 +968,9 @@ def compare_basket(
             -- a mere substring match ("סרדינים בשמן" for "שמן") only counts
             -- when no store has a real match
             fitting AS (
-                SELECT * FROM (SELECT *, min(fit) OVER (PARTITION BY idx) AS best FROM cand) c
+                SELECT * FROM (SELECT *, min(fit) OVER (PARTITION BY idx) AS best,
+                                      bool_or(exact) OVER (PARTITION BY idx) AS any_exact
+                               FROM cand) c
                 WHERE fit <= greatest(best, 1)),
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
             target AS (
@@ -1023,7 +1025,14 @@ def compare_basket(
             "item_code": r["item_code"], "size": r["size"],
             "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
             "price_date": r["price_date"]}
-        if r["fit"] > r["best"]:
+        if r["any_exact"] and not r["exact"]:
+            # Other stores sell the plain product ("מלפפון"); here only
+            # another kind of it ("מלפפון בחומץ").
+            st["lines"][r["idx"]]["check"] = True
+            st["lines"][r["idx"]]["check_reason"] = (
+                "other stores here sell a product named just this line; this store "
+                "only has another kind of it")
+        elif r["fit"] > r["best"]:
             # Other stores have a name that starts with the line ("ביצים
             # L"); here only a name that has it later ("אטריות ביצים"):
             # maybe the same product under a brand, maybe another product.
