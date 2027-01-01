@@ -497,6 +497,16 @@ def _excludes(query_text: str) -> tuple[str, list[str]]:
     return " ".join(keep), [w[1:] for w in drop]
 
 
+def _next_word(item: str, item_name: str) -> str:
+    """The word after the line's last word in a product name, skipping words
+    like ארוז or טרי: "ערבית" for "חסה" in "חסה ערבית ארוזה"."""
+    words = item.split()
+    name = re.sub(r"[^א-ת ]", " ", item_name or "").split()
+    k = next((j for j, w in enumerate(name) if words and w.startswith(words[-1][:3])), None)
+    return next((w for w in (name[k + 1:] if k is not None else [])
+                 if not re.fullmatch(_PLAIN, w)), "")
+
+
 def _number_forms(w: str) -> list[str]:
     """Hebrew singular/plural forms of a word: "מגבת" -> "מגבות",
     "עגבניות" -> "עגבניה", "מלפפון" -> "מלפפונים". Forms under 4 letters are
@@ -1103,7 +1113,17 @@ def compare_basket(
                     if not m:
                         continue
                     med = float(m) / 100
-                    if l["item"] == item and l["price"] < 0.4 * med:
+                    if l["item"] != item or l["price"] >= 0.4 * med:
+                        continue
+                    # picks of the same kind ("חסה ערבית") cost about the same:
+                    # only a price well under them is a smaller pack
+                    kind = _next_word(item, l.get("item_name"))
+                    same = sorted(x["price"] for o in full + unsure for x in o["lines"]
+                                  if x["item"] == item
+                                  and _next_word(item, x.get("item_name")) == kind)
+                    if len(same) >= 3 and l["price"] >= 0.6 * same[len(same) // 2]:
+                        continue
+                    if True:
                         l["check"] = True
                         l["check_reason"] = (f"{l['price']} is under 40% of the median price {med} "
                                              "of this line's products here: maybe a smaller pack")
@@ -1166,11 +1186,7 @@ def compare_basket(
             for l in st["lines"]:
                 if l["item"] != lines[i]["item"] or not l.get("item_name"):
                     continue
-                name = re.sub(r"[^א-ת ]", " ", l["item_name"]).split()
-                k = next((j for j, w in enumerate(name) if words and w.startswith(words[-1][:3])), None)
-                # the next word that says something ("ארוז", "טרי" do not)
-                after = next((w for w in (name[k + 1:] if k is not None else [])
-                              if not re.fullmatch(_PLAIN, w)), "")
+                after = _next_word(lines[i]["item"], l["item_name"])
                 nxt.setdefault(after, []).append(l["price"])
         total_l = sum(len(v) for v in nxt.values())
         big = sorted(((len(v), w) for w, v in nxt.items()
@@ -1187,6 +1203,11 @@ def compare_basket(
                 m1, m2 = mine[len(mine) // 2], rest[len(rest) // 2]
                 if m1 and m2 and max(m1, m2) / min(m1, m2) >= 1.5:
                     ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest)}
+    for st in full + unsure:
+        for l in st["lines"]:
+            if l["item"] in ambiguous:
+                l["ambiguous"] = ("stores picked different products for this line: "
+                                  + ", ".join(f"{w} ({c})" for w, c in ambiguous[l["item"]].items()))
     if ambiguous:
         hint += (" ambiguous_lines: the stores picked clearly different products for these "
                  "lines (the word after the line's words, with the number of stores). Ask "
