@@ -1370,14 +1370,10 @@ def compare_basket(
         tot = sum(len(v) for v in groups30.values())
         w1, v1 = max(((w, v) for w, v in groups30.items() if w), key=lambda x: len(x[1]),
                      default=("", []))
-        # compared with products named just the line when there are such
-        # ("תפוח ברשת" for apples; "חסה" keeps ערבית), else with all of them
-        ref, label = ((plain_med_ils[i], "price of products named just the line")
-                      if plain_med_ils.get(i) else
-                      (line_med_ils.get(i), "usual price of the line's products"))
-        if w1 and len(v1) * 2 > tot and ref and sorted(v1)[len(v1) // 2] * 1.4 <= ref:
+        lm = line_med_ils.get(i)
+        if w1 and len(v1) * 2 > tot and lm and sorted(v1)[len(v1) // 2] * 1.4 <= lm:
             ambiguous[lines[i]["item"]] = {w1: len(v1), "of the cheapest full baskets": tot,
-                                           label: ref}
+                                           "usual price of the line's products": lm}
     for st in full + unsure:
         for l in st["lines"]:
             if l["item"] in ambiguous:
