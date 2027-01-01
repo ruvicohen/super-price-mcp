@@ -1182,25 +1182,34 @@ def get_price_drops(
     over 80% and short internal item codes ("פריט כללי", a six-pack at 1 ILS):
     they are nearly always data errors, not deals."""
     return query(
-        f"""SELECT h.changed_on, c.chain_id, c.name AS chain_name, h.item_code,
-                   p.item_name, p.manufacturer,
-                   x.old_agorot / 100.0 AS old_price, x.agorot / 100.0 AS price,
-                   round(100.0 * (x.old_agorot - x.agorot) / x.old_agorot, 1) AS drop_percent,
+        f"""WITH drops AS (
+                -- only each store's latest change of the item, so a price that
+                -- went back and forth is listed once
+                SELECT DISTINCT ON (h.chain_id, h.item_code, x.store_id)
+                       h.changed_on, h.chain_id, h.item_code, x.store_id, x.agorot, x.old_agorot
+                FROM price_changes h
+                CROSS JOIN LATERAL unnest(h.store_ids, h.prices, h.old_prices)
+                    AS x(store_id, agorot, old_agorot)
+                WHERE h.changed_on >= current_date - %(days)s::int
+                ORDER BY h.chain_id, h.item_code, x.store_id, h.changed_on DESC)
+            SELECT max(d.changed_on) AS changed_on, c.chain_id, c.name AS chain_name, d.item_code,
+                   coalesce(p.item_name, (SELECT q.item_name FROM products q
+                                          WHERE q.item_code = d.item_code LIMIT 1)) AS item_name,
+                   p.manufacturer,
+                   d.old_agorot / 100.0 AS old_price, d.agorot / 100.0 AS price,
+                   round(100.0 * (d.old_agorot - d.agorot) / d.old_agorot, 1) AS drop_percent,
                    count(*) AS stores
-            FROM price_changes h
+            FROM drops d
             JOIN chains c USING (chain_id)
-            LEFT JOIN products p ON p.chain_id = h.chain_id AND p.item_code = h.item_code
-            CROSS JOIN LATERAL unnest(h.store_ids, h.prices, h.old_prices)
-                AS x(store_id, agorot, old_agorot)
-            LEFT JOIN stores s ON s.chain_id = h.chain_id AND s.store_id = x.store_id
-            WHERE h.changed_on >= current_date - %(days)s::int
-              AND x.old_agorot > 0 AND x.agorot < x.old_agorot
-              AND 100.0 * (x.old_agorot - x.agorot) / x.old_agorot >= %(min_percent)s
-              AND (%(suspicious)s OR (x.agorot >= 100 AND length(h.item_code) >= 7
-                   AND 100.0 * (x.old_agorot - x.agorot) / x.old_agorot <= 80))
+            LEFT JOIN products p ON p.chain_id = d.chain_id AND p.item_code = d.item_code
+            LEFT JOIN stores s ON s.chain_id = d.chain_id AND s.store_id = d.store_id
+            WHERE d.old_agorot > 0 AND d.agorot < d.old_agorot
+              AND 100.0 * (d.old_agorot - d.agorot) / d.old_agorot >= %(min_percent)s
+              AND (%(suspicious)s OR (d.agorot >= 100 AND length(d.item_code) >= 7
+                   AND 100.0 * (d.old_agorot - d.agorot) / d.old_agorot <= 80))
               AND {CHAIN_FILTER} AND {CITY_FILTER}
-            GROUP BY h.changed_on, c.chain_id, c.name, h.item_code, p.item_name, p.manufacturer,
-                     x.old_agorot, x.agorot
+            GROUP BY c.chain_id, c.name, d.item_code, p.item_name, p.manufacturer,
+                     d.old_agorot, d.agorot
             ORDER BY drop_percent DESC, stores DESC LIMIT %(limit)s""",
         {"days": max(1, int(days)), "chain": chain, "city": city,
          "min_percent": float(min_percent), "limit": _limit(limit),
