@@ -195,7 +195,8 @@ def test_basket_weaker_match_is_flagged(loaded):
     assert [b["lines"][0]["item_name"] for b in basket["full_baskets"]] == ["ביצים L 12 יח"]
     assert basket["baskets_to_check"][0]["check_lines"] == ["ביצים"]
     assert "baskets_to_check" in basket["hint"]
-    assert basket["line_sizes"][0].get("sizes_not_compared") and "NOT compared" in basket["hint"]
+    ls0 = basket["line_sizes"][0]
+    assert (ls0.get("sizes_not_compared") or ls0.get("pack_count")) and "NOT compared" in basket["hint"]
 
 
 @pytest.mark.parametrize("desc,min_qty,dp,shelf,unit", [

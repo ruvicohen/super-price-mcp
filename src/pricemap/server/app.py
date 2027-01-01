@@ -987,11 +987,17 @@ def compare_basket(
     if len(items) > 40:
         raise ToolError("At most 40 basket lines")
     params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
-    lines, selects, t_idx, t_size = [], [], [], []
+    lines, selects, t_idx, t_size, c_idx, c_cnt = [], [], [], [], [], []
     for i, raw in enumerate(items):
         m = BASKET_QTY.match(raw)
         qty = int(m.group(1)) if m else 1
         text, size = _line_size(raw[m.end():] if m else raw)
+        # "טונה 4 יח": a pack count, not words to match ("4*140", "רביעיה")
+        mc = re.search(r"(?<!\d)(\d{1,3})\s*(יח'?|יחידות|יחידה)(?![א-ת])", text)
+        if mc:
+            c_idx.append(i)
+            c_cnt.append(int(mc.group(1)))
+            text = (text[:mc.start()] + " " + text[mc.end():]).strip()
         text, excludes = _excludes(text)
         groups = _expand(text)
         lines.append({"item": raw, "qty": max(qty, 1)})
@@ -1059,7 +1065,7 @@ def compare_basket(
                   AND x.agorot * 10 >= {PRICE_MED})""")
     if not selects:
         raise ToolError("No search words in items")
-    params |= {"t_idx": t_idx, "t_size": t_size}
+    params |= {"t_idx": t_idx, "t_size": t_size, "c_idx": c_idx, "c_cnt": c_cnt}
     rows = query(
         f"""WITH area AS (
                 SELECT s.chain_id, s.store_id FROM stores s JOIN chains c USING (chain_id)
@@ -1129,9 +1135,12 @@ def compare_basket(
             -- half of the products that give a count give this one, and a
             -- third or more give a count at all
             tcnt AS (
-                SELECT DISTINCT ON (idx) idx, cnt FROM cnt_n
-                WHERE cnt IS NOT NULL AND 2 * k >= counted AND 3 * counted >= tot
-                ORDER BY idx, k DESC),
+                SELECT * FROM unnest(%(c_idx)s::int[], %(c_cnt)s::int[]) AS gc(idx, cnt)
+                UNION ALL
+                (SELECT DISTINCT ON (idx) idx, cnt FROM cnt_n
+                 WHERE cnt IS NOT NULL AND 2 * k >= counted AND 3 * counted >= tot
+                   AND idx <> ALL(%(c_idx)s::int[])
+                 ORDER BY idx, k DESC)),
             sized AS (
                 SELECT f.*, t.size AS target_size, tc.cnt AS target_count,
                        CASE WHEN t.size IS NULL AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
@@ -1172,7 +1181,9 @@ def compare_basket(
     )
     n = len(lines)
     targets = {r["idx"]: r["target_size"] for r in rows}
-    target_counts = {r["idx"]: r["target_count"] for r in rows if r["target_count"]}
+    # a pack count is compared (and shown) only on a line with no weight or volume
+    target_counts = {r["idx"]: r["target_count"] for r in rows
+                     if r["target_count"] and r["target_size"] is None}
     # Share of the stores with a line that sell a product named just the
     # line ("מלפפון"); when a quarter or more do, the others only have another kind.
     seen_l: dict = {}
@@ -1486,7 +1497,8 @@ def compare_basket(
     return {"lines": [l["item"] for l in lines],
             "line_sizes": [{"item": lines[i]["item"], "size": targets.get(i),
                             **({"pack_count": target_counts[i]} if i in target_counts else {}),
-                            **({"sizes_not_compared": True} if i in unsized else {})}
+                            **({"sizes_not_compared": True}
+                               if i in unsized and i not in target_counts else {})}
                            for i in range(n)],
             "stores_with_matches": len(stores), "full_baskets_count": len(full), "hint": hint,
             "not_found": not_found,
