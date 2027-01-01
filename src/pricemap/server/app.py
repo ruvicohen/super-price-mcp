@@ -936,7 +936,7 @@ def compare_basket(
         # is the median over the chains' names (the worse one on a tie), and the
         # size is the one most chains give ("חלב 3% 500" is 500 ml elsewhere).
         selects.append(
-            f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
+            f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
                        ({PLAIN_NAME} = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
                        CASE WHEN {PLAIN_NAME} = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
@@ -1038,6 +1038,7 @@ def compare_basket(
             "item_code": r["item_code"], "size": r["size"],
             "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
             **({"fresh_by_weight": True} if r["exact"] else {}),
+            **({"_weighted": True} if r["is_weighted"] else {}),
             "price_date": r["price_date"]}
         if (targets.get(r["idx"]) is None and exact_share.get(r["idx"], 0) >= 0.25
                 and not r["exact"]):
@@ -1095,6 +1096,9 @@ def compare_basket(
             for st in full + unsure:
                 for l in st["lines"]:
                     # produce by weight is compared with produce by weight only
+                    # other produce sold by weight or unit (lettuce) is left alone
+                    if l.get("_weighted") and not l.get("fresh_by_weight"):
+                        continue
                     m = plain_median.get(i) if l.get("fresh_by_weight") else line_median[i]
                     if not m:
                         continue
@@ -1112,6 +1116,9 @@ def compare_basket(
         unsure.append(st)
     full.sort(key=lambda st: st["total"])
     unsure.sort(key=lambda st: st["total"])
+    for st in full + unsure + partial:
+        for l in st.get("lines", []):
+            l.pop("_weighted", None)
     partial.sort(key=lambda st: (-st["_n"], st["total_of_found"]))
     for st in partial:
         del st["_n"]
@@ -1162,11 +1169,22 @@ def compare_basket(
                 name = re.sub(r"[^א-ת ]", " ", l["item_name"]).split()
                 k = next((j for j, w in enumerate(name) if words and w.startswith(words[-1][:3])), None)
                 after = name[k + 1] if k is not None and k + 1 < len(name) else ""
-                nxt[after] = nxt.get(after, 0) + 1
-        total_l = sum(nxt.values())
-        big = sorted(((c, w) for w, c in nxt.items() if w and c >= max(2, 0.25 * total_l)), reverse=True)
+                nxt.setdefault(after, []).append(l["price"])
+        total_l = sum(len(v) for v in nxt.values())
+        big = sorted(((len(v), w) for w, v in nxt.items()
+                      if w and len(v) >= max(2, 0.25 * total_l)), reverse=True)
         if len(big) >= 2:
             ambiguous[lines[i]["item"]] = {w: c for c, w in big}
+        elif big:
+            # one next word ("תפוח אדמה") against many others ("תפוח עץ",
+            # "תפוח ברשת"), at clearly different prices
+            c1, w1 = big[0]
+            rest = sorted(p for w, v in nxt.items() if w != w1 for p in v)
+            mine = sorted(nxt[w1])
+            if len(rest) >= max(2, 0.25 * total_l):
+                m1, m2 = mine[len(mine) // 2], rest[len(rest) // 2]
+                if m1 and m2 and max(m1, m2) / min(m1, m2) >= 1.5:
+                    ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest)}
     if ambiguous:
         hint += (" ambiguous_lines: the stores picked clearly different products for these "
                  "lines (the word after the line's words, with the number of stores). Ask "
