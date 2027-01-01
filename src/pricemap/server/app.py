@@ -1386,6 +1386,14 @@ def compare_basket(
     # The products each line got in the ranked stores: the cheapest match can
     # be another kind of the product ("נייר טואלט לח" for "נייר טואלט").
     shown = full[:max(1, min(int(max_stores), 30))]
+    # An agent may read only the start of the hint: when the first basket
+    # got another kind for an ambiguous line, say it first.
+    if shown and ambiguous:
+        first = [f'"{l["item"]}" got "{l["item_name"]}"' for l in shown[0]["lines"]
+                 if l.get("ambiguous") and l.get("item_name")]
+        if first:
+            hint = ("WARNING: the first basket may not be what the user meant: "
+                    + "; ".join(first) + " (see ambiguous_lines). " + hint)
     variants = {}
     # the returned baskets' products first, then the rest by how many stores
     # got them (the shown few may all agree on a wrong kind)
