@@ -1121,7 +1121,7 @@ def compare_basket(
                     same = sorted(x["price"] for o in full + unsure for x in o["lines"]
                                   if x["item"] == item
                                   and _next_word(item, x.get("item_name")) == kind)
-                    if len(same) >= 3 and l["price"] >= 0.6 * same[len(same) // 2]:
+                    if len(same) >= 3 and l["price"] >= 0.5 * same[len(same) // 2]:
                         continue
                     if True:
                         l["check"] = True
