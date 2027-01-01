@@ -188,6 +188,11 @@ def _price_row(kids: dict[str, str | None]) -> PriceRow | None:
     )
 
 
+def _sub_chain(text: str | None) -> str | None:
+    """Chains without sub-chains fill in a number ("1", "000"): no sub-chain."""
+    return None if not text or text.strip().isdigit() else text.strip()
+
+
 def parse_stores_file(path: str | Path) -> tuple[str | None, str | None, list[StoreRow]]:
     """Parse a Stores file. Returns (chain_id, chain_name, stores)."""
     chain_id = None
@@ -215,7 +220,7 @@ def parse_stores_file(path: str | Path) -> tuple[str | None, str | None, list[St
                     chain_id=values.get("chain_id") or chain_id,
                     store_id=store_id,
                     name=values.get("name"),
-                    sub_chain=values.get("sub_chain") or sub_chain,
+                    sub_chain=_sub_chain(values.get("sub_chain") or sub_chain),
                     address=values.get("address"),
                     city=values.get("city"),
                     zip_code=values.get("zip_code"),

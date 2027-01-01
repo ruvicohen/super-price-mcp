@@ -173,3 +173,10 @@ def test_broken_or_empty_file_keeps_previous_prices(tmp_path):
     _, packed, seen = pack_chain({1: good, 2: broken, 3: empty})
     assert seen == {1}  # stores 2 and 3 are not "seen", so they keep old prices
     assert packed
+
+
+def test_numeric_sub_chain_is_none():
+    from pricemap.ingest.parse import _sub_chain
+
+    assert _sub_chain("000") is None and _sub_chain(" 1 ") is None
+    assert _sub_chain("יש חסד") == "יש חסד"

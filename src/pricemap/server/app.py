@@ -585,18 +585,23 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     # "אטריות ביצים" elsewhere, so it is not ranked as eggs.
     rank_q = _rank_sql(groups, "q.item_name", params, "rq")
     consensus = f"""LEFT JOIN LATERAL (
-            SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit
+            SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
+                   CASE WHEN count(*) > 2 THEN mode() WITHIN GROUP (ORDER BY coalesce(
+                       item_size(q.item_name, q.quantity, q.unit_qty), -1)) END AS size
             FROM products q WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
             HAVING count(*) > 1) cf ON true"""
+    # The size most chains give the barcode (-1 = most give none): one chain's
+    # "30 ג" (30 rolls) or eggs in grams must not set the size.
+    size = f"(CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)"
     rank = (f"(CASE WHEN {own} THEN coalesce(cf.fit, {_rank_sql(groups, 'p.item_name', params)})"
             " ELSE 1 END)")
     stale = "p.seen_on < current_date - 2"
     def by_chain():
             return query(
                 f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
-                           p.quantity, p.unit_qty, {SIZE_SQL} AS size, p.min_price, p.max_price,
+                           p.quantity, p.unit_qty, {size} AS size, p.min_price, p.max_price,
                            p.seen_on AS price_date,
-                           round(p.min_price * 1000 / NULLIF({SIZE_SQL}, 0), 2) AS price_per_liter_or_kg,
+                           round(p.min_price * 1000 / NULLIF({size}, 0), 2) AS price_per_liter_or_kg,
                            p.stores_count AS stores, {rank} AS fit,
                            CASE WHEN {stale} THEN true END AS stale
                     FROM products p JOIN chains c USING (chain_id)
@@ -610,9 +615,9 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
             return query(
             f"""SELECT {CHAIN_NAME} AS chain_name, p.item_code, min(p.item_name) AS item_name,
                        min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
-                       min(p.unit_qty) AS unit_qty, min({SIZE_SQL}) AS size,
+                       min(p.unit_qty) AS unit_qty, min({size}) AS size,
                        min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
-                       round(min(x.agorot) * 10.0 / NULLIF(min({SIZE_SQL}), 0), 2)
+                       round(min(x.agorot) * 10.0 / NULLIF(min({size}), 0), 2)
                            AS price_per_liter_or_kg,
                        max(p.seen_on) AS price_date,
                        count(*) AS stores,
@@ -713,7 +718,8 @@ def find_products(
                 "If one is what the user meant, " + FUZZY_HINT)
     elif len(rows) >= limit:
         hint = (f"Cut at limit={limit}; there are more rows. Add a second word, a city or "
-                "chain, or raise limit (max 500). Rows are cheapest first"
+                "chain, or raise limit (max 500). Rows are ordered by fit (0 = the name starts "
+                "with the word, 1 = a later word, as for a brand), then cheapest"
                 + (" per liter/kg." if by_size else "; sort_by=\"size_price\" puts the "
                    "cheapest per liter/kg first, so big packs are not cut."))
     elif len(rows) < 5:
@@ -860,18 +866,21 @@ def compare_basket(
         rank_q = _rank_sql(groups, "q.item_name", params, f"r{i}")
         # The same barcode in every chain: one chain's name can mislead
         # ("ביצים דק 200 גר' (נודלס)" is "אטריות ביצים" elsewhere), so the fit
-        # is the median over the chains' names (the worse one on a tie), and a size missing from this
-        # name is taken from the others ("חלב 3% 500" is 500 ml elsewhere).
+        # is the median over the chains' names (the worse one on a tie), and the
+        # size is the one most chains give ("חלב 3% 500" is 500 ml elsewhere).
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
-                       coalesce(cf.fit, {rank}) AS fit, coalesce({SIZE_SQL}, cf.size) AS size
+                       coalesce(cf.fit, {rank}) AS fit,
+                       (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
+                           AS size
                 FROM products p JOIN area_chain ac USING (chain_id)
                 LEFT JOIN LATERAL (
                     SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
-                           -- from the names only: unit fields lie ("12 eggs" as 12 kg)
-                           mode() WITHIN GROUP (ORDER BY item_size(q.item_name, NULL, NULL))
-                               AS size
+                           -- the size most chains give it (-1 = none): one chain's
+                           -- unit fields or "30 ג" (rolls) must not set it
+                           CASE WHEN count(*) > 2 THEN mode() WITHIN GROUP (ORDER BY coalesce(
+                               item_size(q.item_name, q.quantity, q.unit_qty), -1)) END AS size
                     FROM products q
                     WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
                     HAVING count(*) > 1) cf ON true
@@ -1221,8 +1230,9 @@ def get_price_drops(
     include_suspicious: bool = False,
 ) -> list[dict]:
     """Shelf prices that went down in the last `days` days by at least
-    `min_percent` percent, biggest drop first. One row per chain, item, day
-    and price change, with the number of stores where it happened.
+    `min_percent` percent, biggest drop first. One row per chain and item:
+    the change made in most stores, with their number (stores); other_stores
+    counts stores where the same item dropped from or to another price.
     Left out unless include_suspicious=True: new prices under 1 ILS, drops
     over 80% and short internal item codes ("פריט כללי", a six-pack at 1 ILS):
     they are nearly always data errors, not deals."""
@@ -1237,9 +1247,11 @@ def get_price_drops(
                     AS x(store_id, agorot, old_agorot)
                 WHERE h.changed_on >= current_date - %(days)s::int
                 ORDER BY h.chain_id, h.item_code, x.store_id, h.changed_on DESC)
+            , g AS (
             SELECT max(d.changed_on) AS changed_on, c.chain_id, {CHAIN_NAME} AS chain_name, d.item_code,
-                   coalesce(p.item_name, (SELECT q.item_name FROM products q
-                                          WHERE q.item_code = d.item_code LIMIT 1)) AS item_name,
+                   coalesce(nullif(p.item_name, ''), (SELECT q.item_name FROM products q
+                                          WHERE q.item_code = d.item_code
+                                            AND coalesce(q.item_name, '') <> '' LIMIT 1)) AS item_name,
                    p.manufacturer,
                    d.old_agorot / 100.0 AS old_price, d.agorot / 100.0 AS price,
                    round(100.0 * (d.old_agorot - d.agorot) / d.old_agorot, 1) AS drop_percent,
@@ -1254,7 +1266,15 @@ def get_price_drops(
                    AND 100.0 * (d.old_agorot - d.agorot) / d.old_agorot <= 80))
               AND {CHAIN_FILTER} AND {CITY_FILTER}
             GROUP BY c.chain_id, {CHAIN_NAME}, d.item_code, p.item_name, p.manufacturer,
-                     d.old_agorot, d.agorot
+                     d.old_agorot, d.agorot)
+            -- one row per chain and item: the change in most stores; stores
+            -- with other old or new prices are counted in other_stores
+            SELECT changed_on, chain_id, chain_name, item_code, item_name, manufacturer,
+                   old_price, price, drop_percent, stores, other_stores
+            FROM (SELECT DISTINCT ON (chain_name, item_code) g.*,
+                         nullif(sum(stores) OVER (PARTITION BY chain_name, item_code) - stores, 0)
+                             AS other_stores
+                  FROM g ORDER BY chain_name, item_code, stores DESC, drop_percent DESC) t
             ORDER BY drop_percent DESC, stores DESC LIMIT %(limit)s""",
         {"days": max(1, int(days)), "chain": chain, "city": city,
          "min_percent": float(min_percent), "limit": _limit(limit),

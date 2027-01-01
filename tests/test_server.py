@@ -358,3 +358,44 @@ def test_whole_word_beats_prefix(loaded):
     assert rows[0]["item_name"].startswith("חלב ") and rows[0]["fit"] == 0
     halva = next(r for r in rows if r["item_name"].startswith("חלבה"))
     assert halva["fit"] == 0.5 and halva["stale"] is True
+
+
+def test_size_most_chains_give_and_one_drop_per_item(loaded):
+    """One chain's "30 ג" (rolls) or eggs in grams must not set the size;
+    a price drop with different prices in different stores is one row."""
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        conn.execute("INSERT INTO chains (chain_id, name, scraper) VALUES ('7290000000999', "
+                     "'רשת בדיקה', 'TEST3') ON CONFLICT DO NOTHING")
+        conn.execute("INSERT INTO stores (chain_id, store_id, name, city) VALUES "
+                     "('7290000000999', 1, 'בדיקה', 'ירושלים') ON CONFLICT DO NOTHING")
+        chains = dict(conn.execute("SELECT scraper, chain_id FROM chains").fetchall())
+        stores = dict(conn.execute(
+            "SELECT c.scraper, min(s.store_id) FROM stores s JOIN chains c USING (chain_id) "
+            "GROUP BY 1").fetchall())
+        rows = [("SHUFERSAL", "נייר טואלט מולט 30 ג", None, None),
+                ("RAMI_LEVY", "נייר טואלט מולט 30 גלילים", 30, "יחידות"),
+                ("TEST3", "מולט נייר טואלט 30 גלילים", 30, "יחידות")]
+        for scraper, name, qty, unit in rows:
+            conn.execute(
+                "INSERT INTO products (chain_id, item_code, item_name, quantity, unit_qty, "
+                "store_ids, prices, min_price, max_price, stores_count, seen_on) "
+                "VALUES (%s, '7290111346088', %s, %s, %s, %s, '{3990}', 39.9, 39.9, 1, "
+                "current_date) ON CONFLICT DO NOTHING",
+                (chains[scraper], name, qty, unit, [stores[scraper]]))
+        shuf = chains["SHUFERSAL"]
+        ids = [r[0] for r in conn.execute(
+            "SELECT store_id FROM stores WHERE chain_id = %s ORDER BY 1", (shuf,)).fetchall()]
+        conn.execute(
+            "INSERT INTO price_changes VALUES (%s, '7290111346088', current_date, %s, %s, %s) "
+            "ON CONFLICT DO NOTHING", (shuf, ids[:1] * 2 + ids[1:2], [990, 990, 890],
+                                       [1390, 1390, 990]))
+        conn.commit()
+    found = [r for r in app.find_products("נייר טואלט")["results"]
+             if r["item_code"] == "7290111346088"]
+    assert found and all(r["size"] is None for r in found)
+    drops = [r for r in app.get_price_drops() if r["item_code"] == "7290111346088"]
+    # one row per chain (יש חסד shown apart), none repeated
+    assert len({r["chain_name"] for r in drops}) == len(drops)
