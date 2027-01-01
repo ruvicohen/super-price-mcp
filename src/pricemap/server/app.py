@@ -1155,9 +1155,9 @@ def compare_basket(
                                  AND f.cnt IS DISTINCT FROM tc.cnt
                                  -- a bare number equal to the count ("נייר טואלט רויאל 32")
                                  -- (10 or more: small bare numbers are often a percent,
-                                 -- "בירה חזקה 6", "יוגורט אפרסק 3")
+                                 -- "בירה חזקה 6", "יוגורט אפרסק 3"; "1/12" is one of 12)
                                  AND NOT (f.cnt IS NULL AND tc.cnt >= 10
-                                          AND f.item_name ~ ('(^|[^0-9.,%%])' || tc.cnt || '([^0-9.,%%]|$)'))
+                                          AND f.item_name ~ ('(^|[^0-9.,%%/])' || tc.cnt || '([^0-9.,%%/]|$)'))
                                  THEN 2
                             WHEN f.idx = ANY(%(c_idx)s::int[]) AND f.idx <> ALL(%(t_idx)s::int[]) THEN 0
                             WHEN t.size IS NULL

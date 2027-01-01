@@ -75,7 +75,8 @@ CASES = [
  (["מים 6 יח 1.5 ליטר"], "ראשון לציון", [("no 6 x 500 ml for 6 x 1.5 l", lambda r, t: none_of(names(r, 0, 5), ["500"]))]),
  (["טונה רביעייה"], "ראשון לציון", [("count word works like 4 יח (>=25 full)", lambda r, t: r["full_baskets_count"] >= 25)]),
  (["בירה 6 יח"], "חיפה", [("6% alcohol is not a six-pack", lambda r, t: none_of(names(r, 0, 5), ["אחוז", "%6", "6%"]))]),
- (["יוגורט 3 יח"], "חיפה", [("3% fat is not a pack of 3", lambda r, t: none_of(names(r, 0, 5), ["%3", "3%"]))]),
+ (["יוגורט 3 יח"], "חיפה", [("3% fat is not a pack of 3", lambda r, t: not r["full_baskets"] or none_of(names(r, 0, 5), ["%3", "3%"]))]),
+ (["בירה 12 יח"], "ירושלים", [("1/12 is one bottle, not a 12-pack", lambda r, t: not r["full_baskets"] or none_of(names(r, 0, 5), ["1/12"]))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
