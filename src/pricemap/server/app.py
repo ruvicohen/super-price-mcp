@@ -320,12 +320,13 @@ STORE_PRICES = """
     FROM products p
     JOIN chains c USING (chain_id)
     CROSS JOIN LATERAL (SELECT * FROM unnest(p.store_ids, p.prices) AS u(store_id, agorot)
-                        WHERE u.agorot >= 10) x  -- 0.00 or 0.01 is no price
+                        WHERE u.agorot >= 10 AND u.agorot * 10 >= p.max_price * 100) x
+    -- 0.00, 0.01, or under a tenth of the same product top price: a placeholder
     LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
 """
 # The lowest real price (10 agorot or more) of a packed row.
-MIN_PRICE = ("(CASE WHEN p.min_price >= 0.1 THEN p.min_price ELSE "
-             "(SELECT min(v) FROM unnest(p.prices) v WHERE v >= 10) / 100.0 END)")
+MIN_PRICE = ("(CASE WHEN p.min_price >= 0.1 AND p.min_price * 10 >= p.max_price THEN p.min_price ELSE "
+             "(SELECT min(v) FROM unnest(p.prices) v WHERE v >= 10 AND v * 10 >= p.max_price * 100) / 100.0 END)")
 
 
 def _codes(item_codes: list[str]) -> list[str]:
@@ -891,6 +892,7 @@ def compare_basket(
                     HAVING count(*) > 1) cf ON true
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot >= 10
+                  AND x.agorot * 10 >= p.max_price * 100
                   AND {match}""")
     if not selects:
         raise ToolError("No search words in items")
@@ -1024,6 +1026,20 @@ def compare_basket(
                  + " (their names carry no size): check item_name of those lines in each store "
                  "(pack of 12 or 30, 4 or 8 rolls) before trusting the ranking, or write the "
                  "size in the line.")
+    # The products each line got in the ranked stores: the cheapest match can
+    # be another kind of the product ("נייר טואלט לח" for "נייר טואלט").
+    shown = full[:max(1, min(int(max_stores), 30))]
+    variants = {}
+    for st in shown:
+        for i, l in enumerate(st["lines"]):
+            names = variants.setdefault(l["item"], [])
+            if l.get("item_name") and l["item_name"] not in names:
+                names.append(l["item_name"])
+    variants = {k: v[:8] for k, v in variants.items() if len(v) > 1}
+    if variants:
+        hint += (" line_variants lists the different products each line got in the ranked "
+                 "stores: if one is another kind than the user meant (wet, pre-cut, diet...), "
+                 "call again with \"-word\" in that line to leave it out (\"נייר טואלט -לח\").")
     if stale_stores:
         hint += (f" {stale_stores} stores have old prices (\"stale\": true, see prices_date): "
                  "their chain was not updated lately, so tell the user the date and that "
@@ -1037,7 +1053,7 @@ def compare_basket(
                            for i in range(n)],
             "stores_with_matches": len(stores), "full_baskets_count": len(full), "hint": hint,
             "not_found": not_found,
-            "full_baskets": full[:max(1, min(int(max_stores), 30))],
+            "full_baskets": shown, "line_variants": variants,
             "baskets_to_check": unsure[:5],
             "partial_baskets": partial[:5], "cheapest_per_line": per_line}
 
@@ -1345,7 +1361,7 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
                 JOIN chains c ON c.chain_id = p.chain_id
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
-                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot >= 10
+                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot >= 10 AND x.agorot * 10 >= p.max_price * 100
             )
             SELECT w.item_code, w.label,
                    min(sp.item_name) AS item_name,

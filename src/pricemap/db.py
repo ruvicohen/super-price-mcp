@@ -178,8 +178,9 @@ ON CONFLICT DO NOTHING;
 CREATE OR REPLACE FUNCTION item_size(name text, qty numeric, unit text) RETURNS numeric
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
 SELECT CASE WHEN s > 0 AND s < 100000 THEN round(s, 1) END FROM (SELECT CASE
-    -- sold by length (toilet paper, foil): no weight or volume
-    WHEN unit IN ('מטרים', 'מטר') THEN NULL ELSE COALESCE(
+    -- sold by length (toilet paper, foil): no weight or volume; paper goods
+    -- are sold by rolls or sheets, their "ג" or grams field is a count
+    WHEN unit IN ('מטרים', 'מטר') OR name ~ '(נייר|מגבות|ממחטות|טישו)' THEN NULL ELSE COALESCE(
     (SELECT CASE
             -- paper goods: "30 ג" is 30 rolls (גלילים), not grams
             WHEN m[2] IN ('ג', 'ג''') AND name ~ '(נייר|מגבות|ממחטות|טישו)' THEN NULL
