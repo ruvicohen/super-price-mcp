@@ -504,7 +504,7 @@ def _next_word(item: str, item_name: str) -> str:
     name = re.sub(r"[^א-ת ]", " ", item_name or "").split()
     k = next((j for j, w in enumerate(name) if words and w.startswith(words[-1][:3])), None)
     return next((w for w in (name[k + 1:] if k is not None else [])
-                 if not re.fullmatch(_PLAIN, w)), "")
+                 if not re.fullmatch(_PLAIN, w) and not re.fullmatch(_UNIT_WORDS, w)), "")
 
 
 def _number_forms(w: str) -> list[str]:
@@ -528,6 +528,14 @@ def _number_forms(w: str) -> list[str]:
     return [f for f in forms if len(f) >= 4 and f != w]
 
 
+def _construct_form(w: str) -> list[str]:
+    """The form of a plural before another word: "חיתולים" -> "חיתולי"
+    ("חיתולי בייביסיטר"), "מגבונים" -> "מגבוני". The same product."""
+    if re.fullmatch(r"[א-ת]{4,}ים", w):
+        return [w[:-1]]
+    return []
+
+
 def _expand(query_text: str) -> list[list[list[str]]]:
     """Search groups. "|" separates alternatives (a row may match any group);
     in a group every word must match, and a word matches itself, itself
@@ -543,7 +551,7 @@ def _expand(query_text: str) -> list[list[list[str]]]:
             alts = [w] + ([stripped[w]] if stripped[w] != w else [])
             for key in {w.lower(), stripped[w].lower()}:
                 alts += [a for a in aliases.get(key, []) if a.lower() not in map(str.lower, alts)]
-            alts += [f for f in _number_forms(w) if f not in alts]
+            alts += [f for f in _number_forms(w) + _construct_form(w) if f not in alts]
             words.append(alts)
         if words and words not in out:
             out.append(words)
@@ -600,6 +608,19 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
 # The name in Hebrew letters only, without one-letter words and words that
 # do not change what fresh produce is ("עגבניה ארוזה טריה ק\"ג" -> "עגבניה").
 _PLAIN = r"(ארוז|ארוזה|ארוזים|ארוזות|ברשת|רשת|בשקית|בתפזורת|במשקל|טרי|טריה|טריים|טריות|מובחר|מובחרת|מובחרים|מובחרות|לקג|קג|יח|סוג|[א-ת])"
+# Units and counts after a product's name: not a kind of it ("ביצים 12 יחידות").
+_UNIT_WORDS = (r"(יחידות|יחידה|יחי|גרם|גרמים|גר|ליטר|ליטרים|מל|מיליליטר|קילו|קילוגרם|"
+               r"גלילים|גליל|שכבות|שכבתי|דפים|מארז|שישיית|זוג)")
+# Whether a product is sold by volume (true), by weight (false) or neither.
+VOLUME_SQL = r"""(CASE
+    WHEN p.item_name ~ '\d\s*(מיליליטר|ליטר|מ"ל|מ''ל|מל|ל'')(?![א-ת])'
+         OR p.unit_qty IN ('מיליליטר', 'מיליליטרים', 'מ''ל', 'מ"ל', 'מל', 'ליטר', 'ליטרים', 'סמ"ק')
+         THEN true
+    WHEN p.item_name ~ '\d\s*(גרם|גר|ג''|ג|ק"ג|ק''ג|קג|קילו)(?![א-ת])'
+         OR p.unit_qty IN ('גרם', 'גרמים', 'ג"ר', 'קילוגרם', 'קילוגרמים', 'ק"ג', 'קילו', 'קג', 'KG')
+         THEN false END)"""
+
+
 PLAIN_NAME = ("trim(regexp_replace(regexp_replace("
               "regexp_replace(p.item_name, '[^א-ת]+', ' ', 'g'), "
               "'(^| )" + _PLAIN + "(?= |$)', '', 'g'), '\\s+', ' ', 'g'))")
@@ -620,14 +641,19 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
     for gi, group in enumerate(groups):
         # Singular/plural forms ("מגבות" for "מגבת") rank as prefix matches.
         plurals = _number_forms(group[0][0]) if group[0] else []
-        alts = list(group[0]) + [f for f in plurals if f not in group[0]]
+        construct = _construct_form(group[0][0]) if group[0] else []
+        alts = list(group[0]) + [f for f in plurals + construct if f not in group[0]]
         for ai, alt in enumerate(alts):
             key = f"{name}_{gi}_{ai}"
             params[key] = alt.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params[key + "w"] = "^" + re.escape(alt) + "([^א-תA-Za-z]|$)"
             # A plural ranks as a prefix match: "מלפפונים חמוצים" is not
             # "מלפפון", but "שישיית מגבות נייר" is still close to "מגבת נייר".
+            # The form before another word ("חיתולי בייביסיטר") is the same
+            # word: it ranks 0 when another word follows.
             top = "0.5" if alt in plurals else "0"
+            if alt in construct:
+                params[key + "w"] = "^" + re.escape(alt) + "\\s+[א-תA-Za-z]"
             cases.append(f"CASE WHEN {column} ~* %({key}w)s THEN {top} "
                          f"WHEN {column} ILIKE %({key})s || '%%' THEN 0.5 "
                          f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
@@ -977,7 +1003,10 @@ def compare_basket(
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
                            AS size,
                        -- a fresh product sold by weight whose name starts with the line
-                       (coalesce(p.is_weighted, false) AND p.own = 0) AS fresh
+                       (coalesce(p.is_weighted, false) AND p.own = 0) AS fresh,
+                       -- sold by volume (true) or by weight (false): 230 ml of
+                       -- iced coffee is not 200 g of coffee
+                       {VOLUME_SQL} AS vol
                 FROM m{i} p LEFT JOIN cf{i} cf USING (item_code)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
@@ -1040,11 +1069,16 @@ def compare_basket(
                             >= count(*) FILTER (WHERE f.fit = f.best AND NOT f.wt)
                        THEN mode() WITHIN GROUP (ORDER BY f.size)
                                 FILTER (WHERE f.fit = f.best AND NOT f.wt)
-                       END) AS size
+                       END) AS size,
+                       mode() WITHIN GROUP (ORDER BY f.vol)
+                           FILTER (WHERE f.fit = f.best AND NOT f.wt AND f.vol IS NOT NULL) AS vol
                 FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
             sized AS (
                 SELECT f.*, t.size AS target_size,
                        CASE WHEN t.size IS NULL OR f.size IS NULL THEN 0
+                            -- by volume on a line sold by weight (or the reverse)
+                            WHEN f.vol IS NOT NULL AND t.vol IS NOT NULL
+                                 AND f.vol <> t.vol AND NOT f.wt THEN 2
                             WHEN f.size BETWEEN t.size * 0.75 AND t.size * 1.3 THEN 0
                             ELSE 2 END AS size_class
                 FROM fitting f JOIN target t USING (idx)),
@@ -1266,7 +1300,7 @@ def compare_basket(
                 nxt.setdefault(after, []).append(l["price"])
         total_l = sum(len(v) for v in nxt.values())
         big = sorted(((len(v), w) for w, v in nxt.items()
-                      if w and len(v) >= max(2, 0.25 * total_l)), reverse=True)
+                      if w and len(v) >= max(3, 0.25 * total_l)), reverse=True)
         if len(big) >= 2:
             ambiguous[lines[i]["item"]] = {w: c for c, w in big}
         elif big:
@@ -1275,7 +1309,7 @@ def compare_basket(
             c1, w1 = big[0]
             rest = sorted(p for w, v in nxt.items() if w != w1 for p in v)
             mine = sorted(nxt[w1])
-            if len(rest) >= max(2, 0.25 * total_l):
+            if len(rest) >= max(3, 0.25 * total_l):
                 m1, m2 = mine[len(mine) // 2], rest[len(rest) // 2]
                 if m1 and m2 and max(m1, m2) / min(m1, m2) >= 1.5:
                     ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest)}

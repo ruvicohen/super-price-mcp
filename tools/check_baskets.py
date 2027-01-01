@@ -57,6 +57,9 @@ CASES = [
    ("wet paper warned or not first", lambda r, t: amb(r, "נייר טואלט") or none_of(names(r, 0), ["לח"])),
    ("tissue count not read as grams", lambda r, t: size(r, 1) is None),
    ("cut list says so", lambda r, t: all("more_products" in v for v in r["line_variants"].values() if len(v["products"]) >= 8))]),
+ (["ביצים", "לחם", "חלב", "סוכר", "קמח"], "ירושלים", [("no false egg warning", lambda r, t: not amb(r, "ביצים"))]),
+ (["פסטה", "קפה", "אורז"], "אשדוד", [("coffee is not a cold drink", lambda r, t: none_of(names(r, 1, 5), ["משקה", "קר "]))]),
+ (["חיתולים"], "נתניה", [("construct form matches (>=12 full)", lambda r, t: r["full_baskets_count"] >= 12)]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
