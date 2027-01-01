@@ -69,6 +69,7 @@ CASES = [
  (["נייר טואלט"], "אשדוד", [("wet paper warned", lambda r, t: amb(r, "נייר טואלט") or none_of(names(r, 0), ["לח"]))]),
  (["בצל"], "חולון", [("green onion warned", lambda r, t: amb(r, "בצל") or none_of(names(r, 0), ["ירוק"]))]),
  (["עגבניות"], "תל אביב", [("no warning on tomatoes", lambda r, t: not amb(r, "עגבניות"))]),
+ (["תפוח", "בננה"], "באר שבע", [("potatoes warned in a smaller city", lambda r, t: amb(r, "תפוח") or none_of(names(r, 0), ["אדמה"]))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),

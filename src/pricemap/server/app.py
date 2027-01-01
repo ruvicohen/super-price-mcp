@@ -1364,7 +1364,9 @@ def compare_basket(
         if lines[i]["item"] in ambiguous:
             continue
         picks = sorted((l["price"], l["item_name"]) for st in full + unsure for l in st["lines"]
-                       if l["item"] == lines[i]["item"] and l.get("item_name"))[:30]
+                       if l["item"] == lines[i]["item"] and l.get("item_name"))
+        # the cheap end: 30 stores, or half of them in a small city
+        picks = picks[:min(30, max(10, len(picks) // 2))]
         groups30: dict = {}
         for price, name in picks:
             groups30.setdefault(_next_word(lines[i]["item"], name), []).append(price)
