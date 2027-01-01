@@ -32,7 +32,7 @@
 <Store><StoreId>32</StoreId><StoreName>נהריה</StoreName><Address>היוצרים א.ת צפוני</Address><City>9100</City></Store>
 <Store><StoreId>33</StoreId><StoreName>כפר סבא</StoreName><Address>גלגלי פלדה 2</Address><City>6900</City></Store>
 <Store><StoreId>34</StoreId><StoreName>פתח תקווה</StoreName><Address>הסיבים 37</Address><City>7900</City></Store>
-<Store><StoreId>35</StoreId><StoreName>אשקלון</StoreName><Address>המתכנן 8</Address><City>0</City></Store>
+<Store><StoreId>35</StoreId><StoreName>אשקלון</StoreName><Address>המתכנן 8</Address><City>7100</City></Store>
 <Store><StoreId>36</StoreId><StoreName>כרמיאל</StoreName><Address>היוצרים 7</Address><City>1139</City></Store>
 <Store><StoreId>37</StoreId><StoreName>נתניה חדש</StoreName><Address>האורזים 8</Address><City>7400</City></Store>
 <Store><StoreId>38</StoreId><StoreName>קרית שמונה</StoreName><Address>איזור תעשיה צפוני קרית שמונה</Address><City>2800</City></Store>
@@ -57,7 +57,7 @@
 <Store><StoreId>61</StoreId><StoreName>כרמי גת</StoreName><Address>כרמי גת</Address><City>2630</City></Store>
 <Store><StoreId>62</StoreId><StoreName>צק פוסט</StoreName><Address>בר יהודה ישראל 111</Address><City>4000</City></Store>
 <Store><StoreId>63</StoreId><StoreName>ביג באר שבע החדש</StoreName><Address>דרך חברון 21</Address><City>9000</City></Store>
-<Store><StoreId>64</StoreId><StoreName>אור עקיבא</StoreName><Address>הכרמל 1</Address><City>4000</City></Store>
+<Store><StoreId>64</StoreId><StoreName>אור עקיבא</StoreName><Address>הכרמל 1</Address><City>1020</City></Store>
 <Store><StoreId>66</StoreId><StoreName>מגדל העמק</StoreName><Address>כפר החורש</Address><City>874</City></Store>
 <Store><StoreId>69</StoreId><StoreName>אופקים</StoreName><Address>מנחם בגין 2</Address><City>31</City></Store>
 <Store><StoreId>70</StoreId><StoreName>שדרות</StoreName><Address>המשעול הל"ה 4</Address><City>1031</City></Store>

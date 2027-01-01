@@ -1034,15 +1034,23 @@ def compare_basket(
     # be another kind of the product ("נייר טואלט לח" for "נייר טואלט").
     shown = full[:max(1, min(int(max_stores), 30))]
     variants = {}
-    for st in full + unsure:  # all of them: the shown few may agree on a wrong kind
+    # the returned baskets' products first, then the rest by how many stores
+    # got them (the shown few may all agree on a wrong kind)
+    for st in full + unsure:
         for i, l in enumerate(st["lines"]):
             names = variants.setdefault(l["item"], {})
             if l.get("item_name"):
                 names[l["item_name"]] = names.get(l["item_name"], 0) + 1
     # most used first, with the number of stores that got it
-    variants = {k: [{"item_name": n, "stores": c} for n, c in
-                    sorted(v.items(), key=lambda x: -x[1])[:8]]
-                for k, v in variants.items() if len(v) > 1}
+    in_shown = {l.get("item_name") for st in shown for l in st["lines"]}
+    out = {}
+    for k, v in variants.items():
+        if len(v) < 2:
+            continue
+        ranked = sorted(v.items(), key=lambda x: (x[0] not in in_shown, -x[1]))
+        out[k] = {"products": [{"item_name": n, "stores": c} for n, c in ranked[:8]],
+                  **({"more_products": len(ranked) - 8} if len(ranked) > 8 else {})}
+    variants = out
     if variants:
         hint += (" line_variants lists the different products each line got in the stores "
                  "with every line: if one is another kind than the user meant (wet, pre-cut, diet...), "
