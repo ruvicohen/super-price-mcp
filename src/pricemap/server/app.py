@@ -959,7 +959,9 @@ def compare_basket(
                     WHERE p.store_ids && ac.ids AND {match}),
                 cf{i} AS (
                     SELECT c.item_code, z.fit, z.size
-                    FROM (SELECT DISTINCT item_code FROM m{i} WHERE length(item_code) >= 8) c
+                    -- names with the line only inside a word never win: skip them
+                    FROM (SELECT DISTINCT item_code FROM m{i}
+                          WHERE length(item_code) >= 8 AND own < 2) c
                     CROSS JOIN LATERAL (
                         SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
                                -- the size most chains give it (-1 = none): one chain's
