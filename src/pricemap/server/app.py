@@ -1161,10 +1161,11 @@ def get_promotions(
                     LIMIT 500) x
             )
             SELECT pr.chain_id,
-                   coalesce((SELECT min(s.sub_chain) FROM unnest(pr.store_ids) sid
+                   coalesce((%(sub_chains)s::text[])[1], (SELECT min(s.sub_chain) FROM unnest(pr.store_ids) sid
                              JOIN stores s ON s.chain_id = pr.chain_id AND s.store_id = sid
                              HAVING bool_and(coalesce(s.sub_chain = ANY(%(split_subs)s), false))),
                             c.name) AS chain_name,
+                   -- a Shufersal promotion can run in יש חסד stores too
                    pr.promotion_id, pr.description,
                    pr.starts_at, pr.ends_at, pr.is_club_only, pr.club, pr.is_coupon,
                    pr.min_qty, pr.max_qty, pr.discounted_price, pr.discounted_unit_price,
