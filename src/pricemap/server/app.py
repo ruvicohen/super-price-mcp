@@ -41,17 +41,34 @@ and English (e.g. "XL" for "אקסל"), so put alternatives in one call with "|"
 ("אקסל | XL | משקה אנרגיה"), read the `hint` in the answer, and if a product
 is still missing try the brand, English spelling or a shorter word before
 saying it isn't sold. When you find a product under another name, call
-add_alias so the next search finds it. search_products finds item codes by
-exact words.
+add_alias so the next search finds it (list_aliases shows the saved ones).
 For "where is my basket cheapest" use compare_basket (one call with all the
 lines); never add up prices of stores that are missing items yourself.
 Then get_prices (every store), compare_chains (per chain) or
 get_price_history. get_promotions lists today's promotions (sort_by="discount"
 for the biggest real discounts); get_price_drops lists recent shelf price cuts.
-data_status shows which chains are loaded and when. Store ids are per chain. Product and store names are in Hebrew, so
+data_status shows which chains are loaded (their exact names) and how fresh
+their prices are; every price also carries its price_date. Store ids are per chain. Product and store names are in Hebrew, so
 search in Hebrew."""
 
-mcp = MCPServer(name="super-price-map", instructions=INSTRUCTIONS, version="0.1.0")
+# Who sees which tools: guests (no key) see the public ones; a personal key
+# adds the watchlist; the owner's key (MCP_API_KEY) also sees the admin tools.
+OWNER_TOOLS = {"create_api_key", "list_api_keys", "update_api_key", "remove_alias"}
+KEY_TOOLS = {"add_to_watchlist", "remove_from_watchlist", "get_watchlist"}
+
+
+class _Server(MCPServer):
+    async def list_tools(self):
+        user = current_user.get()
+        hidden = set()
+        if user != ADMIN:
+            hidden |= OWNER_TOOLS
+        if user == GUEST:
+            hidden |= KEY_TOOLS
+        return [t for t in await super().list_tools() if t.name not in hidden]
+
+
+mcp = _Server(name="super-price-map", instructions=INSTRUCTIONS, version="0.1.0")
 
 # ChatGPT and others ask before every call of a tool not marked read-only.
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -82,14 +99,18 @@ def _clean(value: Any) -> Any:
 
 
 def query(sql: str, params: dict | None = None, write: bool = False) -> list[dict]:
-    if params is not None and "chain" in params:
-        params = params | {"chain_scrapers": _chains_named(params["chain"])}
+    params = dict(params or {})
+    if "chain" in params:
+        sub_names, sub_ids = _sub_chains_named(params["chain"])
+        params |= {"chain_scrapers": _chains_named(params["chain"]),
+                   "sub_chains": sub_names or None, "sub_chain_ids": sub_ids}
+    params.setdefault("sub_chains", None)
     with psycopg.connect(database_url(), row_factory=dict_row, connect_timeout=15) as conn:
         with conn.cursor() as cur:
             # Fail fast instead of hanging when the data is locked by an ingest.
             cur.execute("SET statement_timeout = '45s'; SET lock_timeout = '15s'")
             try:
-                cur.execute(sql, params or {})
+                cur.execute(sql, params)
             except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable) as exc:
                 raise ToolError("The database is busy (the nightly price update). "
                                 "Try again in a minute.") from exc
@@ -236,10 +257,44 @@ def _chains_named(text: str | None) -> list[str]:
             found.append(scraper)
     return found
 
+_sub_chains_cache: tuple[float | None, list[tuple[str, str]]] = (None, [])
+
+
+def _sub_chains_named(text: str | None) -> tuple[list[str], list[str]]:
+    """Sub-chains (stores.sub_chain, e.g. Shufersal's "יש חסד", "יש בשכונה",
+    Netiv Hesed's "בר-כל") whose whole name is the text, spelled any way;
+    returns their names and chain ids. "שופרסל" alone names no sub-chain."""
+    global _sub_chains_cache
+    words = _norm_words(text or "")
+    if not words:
+        return [], []
+    stamp, subs = _sub_chains_cache
+    if stamp is None or time.monotonic() - stamp > 3600:
+        try:
+            with psycopg.connect(database_url(), connect_timeout=10) as conn:
+                subs = conn.execute("SELECT DISTINCT chain_id, sub_chain FROM stores "
+                                    "WHERE sub_chain ~ '[^0-9 ]'").fetchall()
+        except Exception as exc:  # noqa: BLE001
+            print(f"sub-chains: {exc}")
+        _sub_chains_cache = (time.monotonic(), subs)
+    names, ids = set(), set()
+    for chain_id, sub in subs:
+        sub_words = _norm_words(sub)
+        same = len(sub_words) == len(words) and all(
+            _word_fits(w, [n]) and _word_fits(n, [w]) or w == n for w, n in zip(words, sub_words))
+        if same or "".join(words) == "".join(sub_words):
+            names.add(sub)
+            ids.add(chain_id)
+    return sorted(names), sorted(ids)
+
+
 CHAIN_FILTER = """(%(chain)s::text IS NULL OR c.chain_id = %(chain)s OR c.scraper ILIKE %(chain)s
                    OR c.name ILIKE '%%' || %(chain)s || '%%'
-                   OR c.scraper = ANY(%(chain_scrapers)s::text[]))"""
-CITY_FILTER = "(%(city)s::text IS NULL OR s.city ILIKE '%%' || %(city)s || '%%')"
+                   OR c.scraper = ANY(%(chain_scrapers)s::text[])
+                   OR c.chain_id = ANY(%(sub_chain_ids)s::text[]))"""
+# Also narrows to a sub-chain when the chain filter names one ("יש חסד").
+CITY_FILTER = """(%(city)s::text IS NULL OR s.city ILIKE '%%' || %(city)s || '%%')
+                 AND (%(sub_chains)s::text[] IS NULL OR s.sub_chain = ANY(%(sub_chains)s))"""
 STORE_FILTER = "(%(store_ids)s::int[] IS NULL OR x.store_id = ANY(%(store_ids)s))"
 
 # Every store price of the matching products, one row per product and store.
@@ -260,7 +315,9 @@ def _codes(item_codes: list[str]) -> list[str]:
 
 @mcp.tool(annotations=READ)
 def data_status() -> dict:
-    """When the data was last refreshed, per chain, and how much is stored."""
+    """The chains in the database (exact names, ids, stores, products and the
+    date of their prices), when each was last refreshed, and how much is
+    stored."""
     runs = query(
         """SELECT DISTINCT ON (chain) chain, status, started_at, finished_at,
                   stores_count AS store_files, prices_count AS store_prices,
@@ -296,7 +353,8 @@ def data_status() -> dict:
            GROUP BY c.scraper, c.name
            HAVING max(p.seen_on) < current_date - 2 ORDER BY 3"""
     )
-    return {"totals": totals, "last_runs": runs,
+    chains = list_chains()
+    return {"totals": totals, "chains": chains, "last_runs": runs,
             "stale_chains": stale,
             "stores_without_city": missing,
             "note": "Stores listed in stores_without_city have prices but no known city, "
@@ -305,7 +363,7 @@ def data_status() -> dict:
                     "their prices."}
 
 
-@mcp.tool(annotations=READ)
+# Not a tool any more (find_products / data_status cover it); kept for tests.
 def list_chains() -> list[dict]:
     """Chains in the database, with their number of stores and products."""
     return query(
@@ -337,7 +395,7 @@ def find_stores(
     )
 
 
-@mcp.tool(annotations=READ)
+# Not a tool any more (find_products / data_status cover it); kept for tests.
 def search_products(query_text: str, chain: str | None = None, limit: int = 20) -> list[dict]:
     """Search products by name (all words must match; names are in Hebrew) or
     by barcode. One row per item code, with its price range across all stores
@@ -478,14 +536,24 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
 
 def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
     params = {"chain": chain, "city": city, "store_ids": store_ids, "limit": limit}
-    match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, fuzzy=fuzzy,
-                       code_col="p.item_code", excludes=excludes)
-    rank = _rank_sql(groups, "p.item_name", params)
-    if not (city or store_ids):
+    own = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, fuzzy=fuzzy,
+                     code_col="p.item_code", excludes=excludes)
+    # Barcode aliases: a product whose name in ANY chain matches is found in
+    # every chain, under each chain's own name ("אקסל" finds "XL" and back).
+    other = _match_sql(groups, ["q.item_name", "q.manufacturer"], params, "q", fuzzy=fuzzy,
+                       code_col="q.item_code", excludes=excludes)
+    match = (f"({own} OR p.item_code IN (SELECT q.item_code FROM products q "
+             f"WHERE length(q.item_code) >= 8 AND {other}))")
+    # A row found only through another chain's name ranks as a side match.
+    rank = f"(CASE WHEN {own} THEN {_rank_sql(groups, 'p.item_name', params)} ELSE 1 END)"
+    if not (city or store_ids or _sub_chains_named(chain)[0]):
         return query(
             f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
                        p.quantity, p.unit_qty, {SIZE_SQL} AS size, p.min_price, p.max_price,
+                       p.seen_on AS price_date,
                        round(p.min_price * 1000 / NULLIF({SIZE_SQL}, 0), 2) AS price_per_liter_or_kg,
+                       round(p.min_price / NULLIF({COUNT_SQL}, 0), 2) AS price_per_unit,
+                       round(p.min_price / NULLIF({METERS_SQL}, 0), 2) AS price_per_meter,
                        p.stores_count AS stores, {rank} AS fit
                 FROM products p JOIN chains c USING (chain_id)
                 WHERE {CHAIN_FILTER} AND {match}
@@ -499,6 +567,9 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
                    min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
                    round(min(x.agorot) * 10.0 / NULLIF(min({SIZE_SQL}), 0), 2)
                        AS price_per_liter_or_kg,
+                   round(min(x.agorot) / 100.0 / NULLIF(min({COUNT_SQL}), 0), 2) AS price_per_unit,
+                   round(min(x.agorot) / 100.0 / NULLIF(min({METERS_SQL}), 0), 2) AS price_per_meter,
+                   max(p.seen_on) AS price_date,
                    count(*) AS stores,
                    (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
                        AS cheapest_store,
@@ -640,6 +711,8 @@ SIZE_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(מיליליטר|ליטרים|ליטר|קילוגרם|קילו|גרם|מ\"ל|מ'ל|מל|ק\"ג|ק'ג|קג|גר|ל'|ג'|ל|ג)(?![א-ת])")
 SIZE_THOUSANDS = {"ליטר", "ליטרים", "ל", "ל'", "קילוגרם", "קילו", 'ק"ג', "ק'ג", "קג"}
 SIZE_SQL = "item_size(p.item_name, p.quantity, p.unit_qty)"
+COUNT_SQL = "item_count(p.item_name, p.quantity, p.unit_qty)"
+METERS_SQL = "item_meters(p.item_name, p.quantity, p.unit_qty)"
 
 
 def _line_size(text: str) -> tuple[str, float | None]:
@@ -723,7 +796,8 @@ def compare_basket(
         # name is taken from the others ("חלב 3% 500" is 500 ml elsewhere).
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
-                       p.unit_qty, x.store_id, x.agorot,
+                       p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
+                       {COUNT_SQL} AS units, {METERS_SQL} AS meters,
                        coalesce(cf.fit, {rank}) AS fit, coalesce({SIZE_SQL}, cf.size) AS size
                 FROM products p JOIN area_chain ac USING (chain_id)
                 LEFT JOIN LATERAL (
@@ -794,7 +868,11 @@ def compare_basket(
             "item": lines[r["idx"]]["item"], "qty": q, "price": r["agorot"] / 100,
             "line_total": round(q * r["agorot"] / 100, 2), "item_name": r["item_name"],
             "item_code": r["item_code"], "size": r["size"],
-            "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"])}
+            "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
+            "price_date": r["price_date"]}
+        for field, amount in (("price_per_unit", r["units"]), ("price_per_meter", r["meters"])):
+            if amount:
+                st["lines"][r["idx"]][field] = round(r["agorot"] / 100 / float(amount), 2)
         if r["fit"] > r["best"]:
             # Other stores have a name that starts with the line ("ביצים
             # L"); here only a name that has it later ("אטריות ביצים"):
@@ -876,7 +954,7 @@ def get_prices(
     per chain, so pass chain with them)."""
     return query(
         f"""SELECT p.item_code, p.item_name, p.manufacturer, p.quantity, p.unit_qty,
-                   p.unit_of_measure, p.is_weighted, x.agorot / 100.0 AS price, p.seen_on,
+                   p.unit_of_measure, p.is_weighted, x.agorot / 100.0 AS price, p.seen_on AS price_date,
                    c.chain_id, c.name AS chain_name, x.store_id, s.name AS store_name,
                    s.address, s.city
             {STORE_PRICES}
@@ -894,7 +972,8 @@ def compare_chains(item_codes: list[str], city: str | None = None) -> list[dict]
     return query(
         f"""SELECT p.item_code, min(p.item_name) AS item_name, c.chain_id, c.name AS chain_name,
                    min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
-                   round(avg(x.agorot) / 100.0, 2) AS avg_price, count(*) AS stores
+                   round(avg(x.agorot) / 100.0, 2) AS avg_price, count(*) AS stores,
+                   max(p.seen_on) AS price_date
             {STORE_PRICES}
             WHERE p.item_code = ANY(%(codes)s) AND {CITY_FILTER}
             GROUP BY p.item_code, c.chain_id, c.name
@@ -903,7 +982,7 @@ def compare_chains(item_codes: list[str], city: str | None = None) -> list[dict]
     )
 
 
-@mcp.tool(annotations=READ)
+# Not a tool any more (find_products / data_status cover it); kept for tests.
 def get_store_prices(
     chain: str,
     store_id: int,

@@ -22,21 +22,20 @@ GitHub Actions (daily 05:00 IL)          Render web service
 
 | Tool | Returns |
 | --- | --- |
-| `data_status` | Last ingest per chain, totals, database size |
-| `list_chains` | Chains with store and product counts |
+| `data_status` | Chains (exact names, stores, products, prices date), last ingest per chain, stale chains, totals |
 | `find_stores(city, chain, name)` | Stores and their ids (ids are per chain) |
-| `find_products(query_text, city, chain, store_ids, limit)` | Broad search: every product whose name or manufacturer contains the words (prefix letters dropped, saved aliases included, `\|` for alternatives, fuzzy fallback), with a `hint` when results look cut or incomplete; the model filters |
+| `find_products(query_text, city, chain, store_ids, limit)` | Broad search: every product whose name or manufacturer contains the words (prefix letters dropped, saved aliases included, a barcode's names in every chain, `\|` for alternatives, fuzzy fallback), with price_date and price per liter/kg, unit or meter, with a `hint` when results look cut or incomplete; the model filters |
 | `add_alias(word, alias)` / `list_aliases(word)` / `remove_alias(word, alias)` | Other names of a search word (e.g. אקסל ↔ XL) used by find_products and get_promotions; removing is owner-only |
 | `compare_basket(items, city, chain, store_ids, max_stores)` | Basket comparison: cheapest matching product per line in every store of the area; ranks only stores that have every line, lists missing lines and the product picked per line |
-| `search_products(query_text, chain)` | Item codes matching a Hebrew name or barcode, with min/max price nationwide |
 | `get_prices(item_codes, chain, city, store_ids)` | Current price in every store, cheapest first |
 | `compare_chains(item_codes, city)` | Min/max/average price per chain |
-| `get_store_prices(chain, store_id, query_text)` | Products and prices of one store |
 | `get_price_history(item_code, chain, store_ids, days)` | Price changes per store (old and new price) |
 | `get_promotions(item_codes, query_text, chain, city, store_ids, include_club_only, include_coupons)` | Promotions running today, with the regular price for comparison |
 | `get_price_drops(days, chain, city, min_percent)` | Recent shelf price cuts |
 | `add_to_watchlist` / `remove_from_watchlist` / `get_watchlist` | Personal list (per key) with today's min/max and cheapest store |
 | `create_api_key` / `list_api_keys` / `update_api_key` | Owner only: keys for other people |
+
+Who sees what: without a key, 11 tools (everything above except the watchlist, remove_alias and the key tools); a personal key adds the watchlist; the owner's key (MCP_API_KEY) sees all. A chain filter such as "יש חסד" or "שירה מרקט" narrows to that sub-chain's stores.
 
 Prices are shelf prices in ILS; promotions come from the chains' PromoFull files and are listed separately.
 

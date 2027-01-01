@@ -248,3 +248,59 @@ def test_basket_uses_the_barcode_in_other_chains(loaded):
     basket = app.compare_basket(["ביצים -L"], chain="SHUFERSAL")
     names = [b["lines"][0]["item_name"] for b in basket["full_baskets"]]
     assert "ביצים דק 200 גר' (נודלס)" not in names and "ביצים M 12 יח" in names
+
+
+def test_tools_by_caller(loaded):
+    import asyncio
+
+    app = loaded
+
+    def names(user):
+        token = app.current_user.set(user)
+        try:
+            return {t.name for t in asyncio.run(app.mcp.list_tools())}
+        finally:
+            app.current_user.reset(token)
+
+    guest, member, owner = names(app.GUEST), names("someone"), names(app.ADMIN)
+    assert len(guest) == 11 and "list_aliases" in guest and "get_watchlist" not in guest
+    assert member == guest | app.KEY_TOOLS
+    assert owner == member | app.OWNER_TOOLS
+    assert not {"search_products", "get_store_prices", "list_chains"} & owner
+    assert app.data_status()["chains"]
+
+
+def test_barcode_names_sub_chains_and_units(loaded):
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chains = dict(conn.execute("SELECT scraper, chain_id FROM chains").fetchall())
+        stores = conn.execute(
+            "SELECT store_id FROM stores WHERE chain_id = %s ORDER BY store_id",
+            (chains["SHUFERSAL"],)).fetchall()
+        conn.execute("UPDATE stores SET sub_chain = 'יש חסד' WHERE chain_id = %s AND store_id = %s",
+                     (chains["SHUFERSAL"], stores[0][0]))
+        for scraper, name in (("SHUFERSAL", "משקה אנרגיה XL TEN 330 מל"),
+                              ("RAMI_LEVY", "אקסל טן פחית")):
+            conn.execute(
+                "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+                "min_price, max_price, stores_count, seen_on) "
+                "SELECT chain_id, '7290099955555', %s, array_agg(store_id), "
+                "array_agg(700), 7, 7, count(*), current_date FROM stores WHERE chain_id = %s "
+                "GROUP BY chain_id", (name, chains[scraper]))
+        conn.execute(
+            "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+            "min_price, max_price, stores_count, seen_on) "
+            "VALUES (%s, '7290099966666', 'נייר טואלט 32 גלילים', %s, %s, 32, 32, 1, current_date)",
+            (chains["SHUFERSAL"], [stores[0][0]], [3200]))
+        conn.commit()
+    app._sub_chains_cache = (None, [])
+    found = app.find_products("אקסל")["results"]
+    assert {r["chain_name"] for r in found if r["item_code"] == "7290099955555"} == \
+        {r["name"] for r in app.list_chains()}  # Shufersal calls it XL
+    assert found[0]["price_date"]
+    assert len(app.find_stores(chain="יש חסד")) == 1  # the sub-chain only
+    assert len(app.find_stores(chain="שופרסל")) == 2
+    paper = app.find_products("נייר טואלט")["results"][0]
+    assert paper["price_per_unit"] == 1.0
