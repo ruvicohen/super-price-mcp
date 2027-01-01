@@ -301,6 +301,8 @@ def test_barcode_names_and_sub_chains(loaded):
         {r["name"] for r in app.list_chains()}  # Shufersal calls it XL
     assert found[0]["price_date"]
     assert len(app.find_stores(chain="יש חסד")) == 1  # the sub-chain only
+    rows = app.find_products("אקסל", chain="יש חסד")["results"]
+    assert rows and all(r["sub_chains"] == ["יש חסד"] for r in rows)
     assert len(app.find_stores(chain="שופרסל")) == 2
 
 

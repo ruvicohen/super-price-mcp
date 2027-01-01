@@ -569,6 +569,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
                    count(*) AS stores,
                    (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
                        AS cheapest_store,
+                   array_remove(array_agg(DISTINCT s.sub_chain), NULL) AS sub_chains,
                    min({rank}) AS fit
             {STORE_PRICES}
             WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
@@ -838,7 +839,7 @@ def compare_basket(
                 -- a product of the right size beats one whose size is unknown
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, fit,
                                     (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
-            SELECT b.*, c.name AS chain_name, s.name AS store_name, s.city, s.address
+            SELECT b.*, c.name AS chain_name, s.name AS store_name, s.city, s.address, s.sub_chain
             FROM best b JOIN chains c USING (chain_id)
             LEFT JOIN stores s ON s.chain_id = b.chain_id AND s.store_id = b.store_id""",
         params,
@@ -850,7 +851,8 @@ def compare_basket(
     for r in rows:
         key = (r["chain_id"], r["store_id"])
         st = stores.setdefault(key, {
-            "chain_name": r["chain_name"], "chain_id": r["chain_id"], "store_id": r["store_id"],
+            "chain_name": r["chain_name"], "sub_chain": r["sub_chain"],
+            "chain_id": r["chain_id"], "store_id": r["store_id"],
             "store_name": r["store_name"], "city": r["city"], "address": r["address"],
             "lines": {}, "other_sizes": []})
         if r["size_class"] == 2:  # only other sizes here
@@ -910,7 +912,7 @@ def compare_basket(
             cheapest[r["idx"]] = (k, r)
     per_line = [{"item": lines[i]["item"], "price": r["agorot"] / 100,
                  "item_name": r["item_name"], "size": r["size"],
-                 "store": f'{r["chain_name"]} - {r["store_name"]}'}
+                 "store": f'{r["chain_name"]} - {r["store_name"]}', "sub_chain": r["sub_chain"]}
                 for i, (_, r) in sorted(cheapest.items())]
     not_found = [lines[i]["item"] for i in range(n) if i not in targets]
     if not stores:
@@ -956,8 +958,8 @@ def get_prices(
     return query(
         f"""SELECT p.item_code, p.item_name, p.manufacturer, p.quantity, p.unit_qty,
                    p.unit_of_measure, p.is_weighted, x.agorot / 100.0 AS price, p.seen_on AS price_date,
-                   c.chain_id, c.name AS chain_name, x.store_id, s.name AS store_name,
-                   s.address, s.city
+                   c.chain_id, c.name AS chain_name, s.sub_chain, x.store_id,
+                   s.name AS store_name, s.address, s.city
             {STORE_PRICES}
             WHERE p.item_code = ANY(%(codes)s) AND {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER}
             ORDER BY p.item_code, x.agorot, c.name, x.store_id LIMIT %(limit)s""",
