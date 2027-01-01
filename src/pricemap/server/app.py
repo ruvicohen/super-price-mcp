@@ -990,7 +990,10 @@ def compare_basket(
                 -- no target size when most matches have none (eggs: "12 יח")
                 -- when some stores sell a product named just the line
                 -- ("מלפפון", by weight), the size comes from those only
+                -- produce many stores sell by weight has no size ("פלפל": fresh
+                -- by weight, or a jar)
                 SELECT f.idx, coalesce(max(g.size), CASE
+                       WHEN max(f.w_share) >= 0.25 THEN NULL
                        WHEN 2 * count(f.size) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
                             >= count(*) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
                        THEN mode() WITHIN GROUP (ORDER BY f.size)
