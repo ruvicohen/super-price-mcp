@@ -35,7 +35,6 @@ def test_tools(loaded):
     assert {c["scraper"] for c in app.list_chains()} == {"SHUFERSAL", "RAMI_LEVY"}
     assert len(app.find_stores(city="ירושלים")) == 2
     assert len(app.find_stores(chain="SHUFERSAL")) == 2
-    assert len(app.find_stores(chain="יש חסד")) == 2  # a common name of the chain
     for spelling in ("רשת שופרסל", "shufersal", "שופרסאל", "שופר-סל"):
         assert len(app.find_stores(chain=spelling)) == 2, spelling
     for spelling in ("מעיין 2000", "מעין אלפיים", "maayan", "מעיין-אלפיים", "מעין 2000", "מעיים אלפיים",
@@ -304,7 +303,12 @@ def test_barcode_names_and_sub_chains(loaded):
     assert len(app.find_stores(chain="יש חסד")) == 1  # the sub-chain only
     rows = app.find_products("אקסל", chain="יש חסד")["results"]
     assert rows and all(r["sub_chains"] == ["יש חסד"] for r in rows)
-    assert len(app.find_stores(chain="שופרסל")) == 2
+    assert len(app.find_stores(chain="שופרסל")) == 1  # יש חסד is a chain of its own
+    assert "יש חסד" in {r["chain_name"] for r in app.find_stores()}
+    names = {r["name"] for r in app.list_chains()}
+    assert "יש חסד" in names
+    by_chain = {r["chain_name"] for r in app.find_products("אקסל")["results"]}
+    assert "יש חסד" in by_chain
 
 
 def test_sizes_with_double_quote_units(loaded):

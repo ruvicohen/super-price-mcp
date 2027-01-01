@@ -47,6 +47,8 @@ lines); never add up prices of stores that are missing items yourself.
 Then get_prices (every store), compare_chains (per chain) or
 get_price_history. get_promotions lists today's promotions (sort_by="discount"
 for the biggest real discounts); get_price_drops lists recent shelf price cuts.
+יש חסד and יש בשכונה are shown as chains of their own (their stores are in
+Shufersal's files); chain="שופרסל" leaves them out.
 data_status shows which chains are loaded (their exact names) and how fresh
 their prices are; every price also carries its price_date. Store ids are per chain. Product and store names are in Hebrew, so
 search in Hebrew."""
@@ -105,6 +107,9 @@ def query(sql: str, params: dict | None = None, write: bool = False) -> list[dic
         params |= {"chain_scrapers": _chains_named(params["chain"]),
                    "sub_chains": sub_names or None, "sub_chain_ids": sub_ids}
     params.setdefault("sub_chains", None)
+    params.setdefault("split_subs", list(SPLIT_SUB_CHAINS))
+    # "שופרסל" means Shufersal without the sub-chains shown as chains of their own.
+    params.setdefault("exclude_split", bool(params.get("chain")) and not params["sub_chains"])
     with psycopg.connect(database_url(), row_factory=dict_row, connect_timeout=15) as conn:
         with conn.cursor() as cur:
             # Fail fast instead of hanging when the data is locked by an ingest.
@@ -126,7 +131,7 @@ def _limit(limit: int) -> int:
 
 # Common names people use for a chain ("משנת יוסף" for "קי טי יבוא ושווק").
 CHAIN_ALIASES = {
-    "SHUFERSAL": "שופרסל יש חסד דיל אקספרס",
+    "SHUFERSAL": "שופרסל דיל אקספרס",
     "RAMI_LEVY": "רמי לוי",
     "YOHANANOF": "יוחננוף",
     "OSHER_AD": "אושר עד",
@@ -165,7 +170,7 @@ CHAIN_ALIASES = {
 
 # Latin names, for people who type the chain in English.
 CHAIN_LATIN = {
-    "SHUFERSAL": "shufersal yesh hesed deal express", "RAMI_LEVY": "rami levy",
+    "SHUFERSAL": "shufersal deal express", "RAMI_LEVY": "rami levy",
     "YOHANANOF": "yohananof yochananof", "OSHER_AD": "osher ad", "VICTORY": "victory",
     "VICTORY_NEW_SOURCE": "victory", "HAZI_HINAM": "hazi hinam chatzi chinam",
     "NETIV_HASED": "netiv hahesed netiv hesed", "TIV_TAAM": "tiv taam",
@@ -260,6 +265,12 @@ def _chains_named(text: str | None) -> list[str]:
 _sub_chains_cache: tuple[float | None, list[tuple[str, str]]] = (None, [])
 
 
+def _split_chain_ids() -> list[str]:
+    """Chains that have stores in SPLIT_SUB_CHAINS."""
+    _sub_chains_named("x")  # fills the cache
+    return sorted({cid for cid, sub in _sub_chains_cache[1] if sub in SPLIT_SUB_CHAINS})
+
+
 def _sub_chains_named(text: str | None) -> tuple[list[str], list[str]]:
     """Sub-chains (stores.sub_chain, e.g. Shufersal's "יש חסד", "יש בשכונה",
     Netiv Hesed's "בר-כל") whose whole name is the text, spelled any way;
@@ -294,7 +305,14 @@ CHAIN_FILTER = """(%(chain)s::text IS NULL OR c.chain_id = %(chain)s OR c.scrape
                    OR c.chain_id = ANY(%(sub_chain_ids)s::text[]))"""
 # Also narrows to a sub-chain when the chain filter names one ("יש חסד").
 CITY_FILTER = """(%(city)s::text IS NULL OR s.city ILIKE '%%' || %(city)s || '%%')
-                 AND (%(sub_chains)s::text[] IS NULL OR s.sub_chain = ANY(%(sub_chains)s))"""
+                 AND (%(sub_chains)s::text[] IS NULL OR s.sub_chain = ANY(%(sub_chains)s))
+                 AND (NOT %(exclude_split)s OR s.sub_chain IS NULL
+                      OR s.sub_chain <> ALL(%(split_subs)s))"""
+# Sub-chains shown as chains of their own (RUVI, 2027-01-01): their stores
+# are in Shufersal's files, but people see them as separate chains.
+SPLIT_SUB_CHAINS = ("יש חסד", "יש בשכונה")
+# The chain name of a store row: the sub-chain for those, else the chain.
+CHAIN_NAME = "(CASE WHEN s.sub_chain = ANY(%(split_subs)s) THEN s.sub_chain ELSE c.name END)"
 STORE_FILTER = "(%(store_ids)s::int[] IS NULL OR x.store_id = ANY(%(store_ids)s))"
 
 # Every store price of the matching products, one row per product and store.
@@ -365,13 +383,20 @@ def data_status() -> dict:
 
 # Not a tool any more (find_products / data_status cover it); kept for tests.
 def list_chains() -> list[dict]:
-    """Chains in the database, with their number of stores and products."""
+    """Chains in the database, with their number of stores and products.
+    Sub-chains shown apart (יש חסד, יש בשכונה) get rows of their own."""
     return query(
-        """SELECT c.chain_id, c.name, c.scraper,
-                  (SELECT count(*) FROM stores s WHERE s.chain_id = c.chain_id) AS stores,
-                  (SELECT count(*) FROM products p WHERE p.chain_id = c.chain_id) AS products,
-                  (SELECT max(seen_on) FROM products p WHERE p.chain_id = c.chain_id) AS prices_date
-           FROM chains c ORDER BY c.name"""
+        f"""WITH g AS (
+                SELECT c.chain_id, {CHAIN_NAME} AS name, c.scraper,
+                       array_agg(s.store_id) AS ids
+                FROM chains c LEFT JOIN stores s USING (chain_id)
+                GROUP BY c.chain_id, {CHAIN_NAME}, c.scraper)
+            SELECT g.chain_id, g.name, g.scraper, cardinality(array_remove(g.ids, NULL)) AS stores,
+                   (SELECT count(*) FROM products p
+                    WHERE p.chain_id = g.chain_id AND p.store_ids && g.ids) AS products,
+                   (SELECT max(seen_on) FROM products p WHERE p.chain_id = g.chain_id) AS prices_date
+            FROM g ORDER BY g.name""",
+        {},
     )
 
 
@@ -385,7 +410,7 @@ def find_stores(
     """Find stores by city, chain (id, name or scraper name such as SHUFERSAL)
     or store name."""
     return query(
-        f"""SELECT c.chain_id, c.name AS chain_name, s.store_id, s.name, s.sub_chain,
+        f"""SELECT c.chain_id, {CHAIN_NAME} AS chain_name, s.store_id, s.name, s.sub_chain,
                    s.address, s.city
             FROM stores s JOIN chains c USING (chain_id)
             WHERE {CHAIN_FILTER} AND {CITY_FILTER}
@@ -566,43 +591,56 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     rank = (f"(CASE WHEN {own} THEN coalesce(cf.fit, {_rank_sql(groups, 'p.item_name', params)})"
             " ELSE 1 END)")
     stale = "p.seen_on < current_date - 2"
-    if not (city or store_ids or _sub_chains_named(chain)[0]):
-        return query(
-            f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
-                       p.quantity, p.unit_qty, {SIZE_SQL} AS size, p.min_price, p.max_price,
-                       p.seen_on AS price_date,
-                       round(p.min_price * 1000 / NULLIF({SIZE_SQL}, 0), 2) AS price_per_liter_or_kg,
-                       p.stores_count AS stores, {rank} AS fit,
-                       CASE WHEN {stale} THEN true END AS stale
-                FROM products p JOIN chains c USING (chain_id)
-                {consensus}
-                WHERE {CHAIN_FILTER} AND {match}
-                ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.min_price,
-                         p.item_name LIMIT %(limit)s""",
-            params,
+    def by_chain():
+            return query(
+                f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
+                           p.quantity, p.unit_qty, {SIZE_SQL} AS size, p.min_price, p.max_price,
+                           p.seen_on AS price_date,
+                           round(p.min_price * 1000 / NULLIF({SIZE_SQL}, 0), 2) AS price_per_liter_or_kg,
+                           p.stores_count AS stores, {rank} AS fit,
+                           CASE WHEN {stale} THEN true END AS stale
+                    FROM products p JOIN chains c USING (chain_id)
+                    {consensus}
+                    WHERE {CHAIN_FILTER} AND {match} AND NOT (p.chain_id = ANY(%(split_ids)s))
+                    ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.min_price,
+                             p.item_name LIMIT %(limit)s""",
+                params,
+            )
+    def by_store(only_split=False):
+            return query(
+            f"""SELECT {CHAIN_NAME} AS chain_name, p.item_code, min(p.item_name) AS item_name,
+                       min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
+                       min(p.unit_qty) AS unit_qty, min({SIZE_SQL}) AS size,
+                       min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
+                       round(min(x.agorot) * 10.0 / NULLIF(min({SIZE_SQL}), 0), 2)
+                           AS price_per_liter_or_kg,
+                       max(p.seen_on) AS price_date,
+                       count(*) AS stores,
+                       (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
+                           AS cheapest_store,
+                       array_remove(array_agg(DISTINCT s.sub_chain), NULL) AS sub_chains,
+                       min({rank}) AS fit,
+                       CASE WHEN bool_or({stale}) THEN true END AS stale
+                {STORE_PRICES.replace("JOIN chains c USING (chain_id)",
+                                      "JOIN chains c USING (chain_id) " + consensus)}
+                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
+                  AND (NOT %(only_split)s OR p.chain_id = ANY(%(split_ids)s))
+                GROUP BY {CHAIN_NAME}, p.chain_id, p.item_code
+                ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}min(x.agorot),
+                         min(p.item_name) LIMIT %(limit)s""",
+            params | {"only_split": only_split},
         )
-    return query(
-        f"""SELECT c.name AS chain_name, p.item_code, min(p.item_name) AS item_name,
-                   min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
-                   min(p.unit_qty) AS unit_qty, min({SIZE_SQL}) AS size,
-                   min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
-                   round(min(x.agorot) * 10.0 / NULLIF(min({SIZE_SQL}), 0), 2)
-                       AS price_per_liter_or_kg,
-                   max(p.seen_on) AS price_date,
-                   count(*) AS stores,
-                   (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
-                       AS cheapest_store,
-                   array_remove(array_agg(DISTINCT s.sub_chain), NULL) AS sub_chains,
-                   min({rank}) AS fit,
-                   CASE WHEN bool_or({stale}) THEN true END AS stale
-            {STORE_PRICES.replace("JOIN chains c USING (chain_id)",
-                                  "JOIN chains c USING (chain_id) " + consensus)}
-            WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
-            GROUP BY c.name, p.chain_id, p.item_code
-            ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}min(x.agorot),
-                     min(p.item_name) LIMIT %(limit)s""",
-        params,
-    )
+
+    params["split_ids"] = _split_chain_ids()
+    if city or store_ids or _sub_chains_named(chain)[0]:
+        return by_store()
+    # No area: one row per chain from the packed prices, except for chains
+    # with sub-chains shown apart (Shufersal), whose rows come per sub-chain.
+    rows = by_chain() + (by_store(only_split=True) if params["split_ids"] else [])
+    rows.sort(key=lambda r: (r["fit"], r["price_per_liter_or_kg"] is None if by_size else 0,
+                             (r["price_per_liter_or_kg"] or 0) if by_size else 0,
+                             r["min_price"], r["item_name"] or ""))
+    return rows[:limit]
 
 
 @mcp.tool(annotations=READ)
@@ -874,7 +912,7 @@ def compare_basket(
                 -- a product of the right size beats one whose size is unknown
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, fit,
                                     (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
-            SELECT b.*, c.name AS chain_name, s.name AS store_name, s.city, s.address, s.sub_chain
+            SELECT b.*, {CHAIN_NAME} AS chain_name, s.name AS store_name, s.city, s.address, s.sub_chain
             FROM best b JOIN chains c USING (chain_id)
             LEFT JOIN stores s ON s.chain_id = b.chain_id AND s.store_id = b.store_id""",
         params,
@@ -1003,7 +1041,7 @@ def get_prices(
     return query(
         f"""SELECT p.item_code, p.item_name, p.manufacturer, p.quantity, p.unit_qty,
                    p.unit_of_measure, p.is_weighted, x.agorot / 100.0 AS price, p.seen_on AS price_date,
-                   c.chain_id, c.name AS chain_name, s.sub_chain, x.store_id,
+                   c.chain_id, {CHAIN_NAME} AS chain_name, s.sub_chain, x.store_id,
                    s.name AS store_name, s.address, s.city
             {STORE_PRICES}
             WHERE p.item_code = ANY(%(codes)s) AND {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER}
@@ -1018,13 +1056,13 @@ def compare_chains(item_codes: list[str], city: str | None = None) -> list[dict]
     """Per item and chain: lowest, highest and average price and the number of
     stores, optionally only in one city."""
     return query(
-        f"""SELECT p.item_code, min(p.item_name) AS item_name, c.chain_id, c.name AS chain_name,
+        f"""SELECT p.item_code, min(p.item_name) AS item_name, c.chain_id, {CHAIN_NAME} AS chain_name,
                    min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
                    round(avg(x.agorot) / 100.0, 2) AS avg_price, count(*) AS stores,
                    max(p.seen_on) AS price_date
             {STORE_PRICES}
             WHERE p.item_code = ANY(%(codes)s) AND {CITY_FILTER}
-            GROUP BY p.item_code, c.chain_id, c.name
+            GROUP BY p.item_code, c.chain_id, {CHAIN_NAME}
             ORDER BY p.item_code, min(x.agorot)""",
         {"codes": _codes(item_codes), "city": city},
     )
@@ -1122,7 +1160,12 @@ def get_promotions(
                     WHERE %(has_words)s AND {names_match}
                     LIMIT 500) x
             )
-            SELECT pr.chain_id, c.name AS chain_name, pr.promotion_id, pr.description,
+            SELECT pr.chain_id,
+                   coalesce((SELECT min(s.sub_chain) FROM unnest(pr.store_ids) sid
+                             JOIN stores s ON s.chain_id = pr.chain_id AND s.store_id = sid
+                             HAVING bool_and(coalesce(s.sub_chain = ANY(%(split_subs)s), false))),
+                            c.name) AS chain_name,
+                   pr.promotion_id, pr.description,
                    pr.starts_at, pr.ends_at, pr.is_club_only, pr.club, pr.is_coupon,
                    pr.min_qty, pr.max_qty, pr.discounted_price, pr.discounted_unit_price,
                    pr.discount_rate, pr.min_purchase_amount,
@@ -1154,7 +1197,8 @@ def get_promotions(
               AND (NOT %(has_words)s OR {text_match}
                    OR pr.item_codes && coalesce((SELECT codes FROM named), '{{}}'))
               AND (%(store_ids)s::int[] IS NULL OR pr.store_ids && %(store_ids)s::int[])
-              AND (%(city)s::text IS NULL OR EXISTS (
+              AND ((%(city)s::text IS NULL AND %(sub_chains)s::text[] IS NULL
+                    AND NOT %(exclude_split)s) OR EXISTS (
                     SELECT 1 FROM unnest(pr.store_ids) sid
                     JOIN stores s ON s.chain_id = pr.chain_id AND s.store_id = sid
                     WHERE {CITY_FILTER}))
@@ -1192,7 +1236,7 @@ def get_price_drops(
                     AS x(store_id, agorot, old_agorot)
                 WHERE h.changed_on >= current_date - %(days)s::int
                 ORDER BY h.chain_id, h.item_code, x.store_id, h.changed_on DESC)
-            SELECT max(d.changed_on) AS changed_on, c.chain_id, c.name AS chain_name, d.item_code,
+            SELECT max(d.changed_on) AS changed_on, c.chain_id, {CHAIN_NAME} AS chain_name, d.item_code,
                    coalesce(p.item_name, (SELECT q.item_name FROM products q
                                           WHERE q.item_code = d.item_code LIMIT 1)) AS item_name,
                    p.manufacturer,
@@ -1208,7 +1252,7 @@ def get_price_drops(
               AND (%(suspicious)s OR (d.agorot >= 100 AND length(d.item_code) >= 7
                    AND 100.0 * (d.old_agorot - d.agorot) / d.old_agorot <= 80))
               AND {CHAIN_FILTER} AND {CITY_FILTER}
-            GROUP BY c.chain_id, c.name, d.item_code, p.item_name, p.manufacturer,
+            GROUP BY c.chain_id, {CHAIN_NAME}, d.item_code, p.item_name, p.manufacturer,
                      d.old_agorot, d.agorot
             ORDER BY drop_percent DESC, stores DESC LIMIT %(limit)s""",
         {"days": max(1, int(days)), "chain": chain, "city": city,
@@ -1261,7 +1305,7 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
     price is, and the date of the last price change."""
     return query(
         f"""WITH sp AS (
-                SELECT p.item_code, p.item_name, x.agorot, c.name AS chain_name,
+                SELECT p.item_code, p.item_name, x.agorot, {CHAIN_NAME} AS chain_name,
                        coalesce(s.name, x.store_id::text) AS store_name, s.city
                 FROM watchlist wl
                 JOIN products p ON p.item_code = wl.item_code AND wl.owner = %(owner)s
