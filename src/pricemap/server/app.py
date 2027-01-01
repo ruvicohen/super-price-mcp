@@ -631,7 +631,10 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
             cases.append(f"CASE WHEN {column} ~* %({key}w)s THEN {top} "
                          f"WHEN {column} ILIKE %({key})s || '%%' THEN 0.5 "
                          f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
-    return f"LEAST({', '.join(cases)})" if cases else "2"
+    if not cases:
+        return "2"
+    # the cleaned name once per row, not once per alternative
+    return f"(SELECT LEAST({', '.join(cases).replace(column, 'rn.n')}) FROM (SELECT {column} AS n) rn)"
 
 
 def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_size=False):
@@ -948,8 +951,8 @@ def compare_basket(
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
-                       ({PLAIN_NAME} = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
-                       CASE WHEN {PLAIN_NAME} = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
+                       (pn.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
+                       CASE WHEN pn.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
                             ELSE coalesce(cf.fit, {rank}) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
                            AS size
@@ -962,6 +965,7 @@ def compare_basket(
                     FROM products q
                     WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
                     HAVING count(*) > 1) cf ON true
+                CROSS JOIN LATERAL (SELECT {PLAIN_NAME} AS plain) pn
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot > 10
                   AND x.agorot * 10 >= {PRICE_MED}
@@ -993,7 +997,8 @@ def compare_basket(
                     FROM fitting0 WHERE fit = best
                     ORDER BY idx, chain_id, store_id, agorot) z
                 GROUP BY idx),
-            fitting AS (SELECT f.*, ws.w_share FROM fitting0 f JOIN wshare ws USING (idx)),
+            fitting AS (SELECT f.*, ws.w_share, coalesce(f.is_weighted, false) AS wt
+                        FROM fitting0 f JOIN wshare ws USING (idx)),
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
             target AS (
                 -- no target size when most matches have none (eggs: "12 יח")
@@ -1001,12 +1006,13 @@ def compare_basket(
                 -- ("מלפפון", by weight), the size comes from those only
                 -- produce many stores sell by weight has no size ("פלפל": fresh
                 -- by weight, or a jar)
+                -- products sold by weight do not vote (their "size" is 1 kg)
                 SELECT f.idx, coalesce(max(g.size), CASE
                        WHEN max(f.w_share) >= 0.5 THEN NULL
-                       WHEN 2 * count(f.size) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
-                            >= count(*) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
+                       WHEN 2 * count(f.size) FILTER (WHERE f.fit = f.best AND NOT f.wt)
+                            >= count(*) FILTER (WHERE f.fit = f.best AND NOT f.wt)
                        THEN mode() WITHIN GROUP (ORDER BY f.size)
-                                FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
+                                FILTER (WHERE f.fit = f.best AND NOT f.wt)
                        END) AS size
                 FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
             sized AS (
