@@ -637,6 +637,7 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
     cases = []
     # Leading numbers and pack words do not name the product ("12 ביצים",
     # "שישיית מגבות נייר", "מארז 4 טונה"): rank the name without them.
+    raw_column = column
     column = (f"regexp_replace({column}, '^((\\d\\S*|{'|'.join(PACK_WORDS)})\\s+)+', '')")
     for gi, group in enumerate(groups):
         # Singular/plural forms ("מגבות" for "מגבת") rank as prefix matches.
@@ -650,7 +651,8 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
             forms = list(word) + [f for f in _number_forms(word[0]) if f not in word]
             key = f"{name}_{gi}_o{wi}"
             params[key] = "(^|[^א-תA-Za-z])(" + "|".join(re.escape(f) for f in forms) + ")"
-            others.append(f"{column} ~* %({key})s")
+            # on the whole name: "12 ביצים טריות M" has the line's "12" first
+            others.append(f"{raw_column} ~* %({key})s")
         lift = f"CASE WHEN {' AND '.join(others)} THEN 0 ELSE 1 END" if others else None
         for ai, alt in enumerate(alts):
             key = f"{name}_{gi}_{ai}"
@@ -1395,7 +1397,8 @@ def compare_basket(
                  if l.get("ambiguous") and l.get("item_name")]
         if first:
             hint = ("WARNING: the first basket may not be what the user meant: "
-                    + "; ".join(first) + " (see ambiguous_lines). " + hint)
+                    + "; ".join(first) + " (see ambiguous_lines). Ask the user, or call again "
+                    "with a second word or \"-word\" (\"תפוח -אדמה\", \"נייר טואלט -לח\"). " + hint)
     variants = {}
     # the returned baskets' products first, then the rest by how many stores
     # got them (the shown few may all agree on a wrong kind)
