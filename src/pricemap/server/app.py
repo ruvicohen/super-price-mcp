@@ -1143,7 +1143,12 @@ def compare_basket(
                  ORDER BY idx, k DESC)),
             sized AS (
                 SELECT f.*, t.size AS target_size, tc.cnt AS target_count,
-                       CASE WHEN (t.size IS NULL OR f.idx = ANY(%(c_idx)s::int[]))
+                       -- a count written in the line ("טונה 4 יח"): that count only,
+                       -- and no size unless the line gives one too
+                       CASE WHEN f.idx = ANY(%(c_idx)s::int[]) AND NOT f.wt
+                                 AND f.cnt IS DISTINCT FROM tc.cnt THEN 2
+                            WHEN f.idx = ANY(%(c_idx)s::int[]) AND f.idx <> ALL(%(t_idx)s::int[]) THEN 0
+                            WHEN t.size IS NULL
                                  AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
                                  AND f.cnt <> tc.cnt AND NOT f.wt THEN 2
                             WHEN t.size IS NULL OR f.size IS NULL THEN 0
