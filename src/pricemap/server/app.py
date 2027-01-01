@@ -506,6 +506,11 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
                 elif fuzzy:
                     params[key] = alt
                     parts.append(f"%({key})s <%% {columns[0]}")
+                elif re.fullmatch(r"[A-Za-z]{1,3}", alt):
+                    # Short Latin words (XL, TEN) as whole words only, not
+                    # inside model codes like "YGXL".
+                    params[key] = rf"(^|[^A-Za-z]){alt}([^A-Za-z]|$)"
+                    parts += [f"{col} ~* %({key})s" for col in columns]
                 else:
                     params[key] = _like(alt)
                     parts += [f"{col} ILIKE %({key})s" for col in columns]
@@ -534,8 +539,10 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
     return f"LEAST({', '.join(cases)})" if cases else "2"
 
 
-def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
+def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_size=False):
     params = {"chain": chain, "city": city, "store_ids": store_ids, "limit": limit}
+    # by_size: cheapest per liter/kg first (unknown sizes last), so big packs
+    # that are cheaper per kilo are not cut by the limit.
     own = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, fuzzy=fuzzy,
                      code_col="p.item_code", excludes=excludes)
     # Barcode aliases: a product whose name in ANY chain matches is found in
@@ -555,7 +562,8 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
                        p.stores_count AS stores, {rank} AS fit
                 FROM products p JOIN chains c USING (chain_id)
                 WHERE {CHAIN_FILTER} AND {match}
-                ORDER BY fit, p.min_price, p.item_name LIMIT %(limit)s""",
+                ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.min_price,
+                         p.item_name LIMIT %(limit)s""",
             params,
         )
     return query(
@@ -574,7 +582,8 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None):
             {STORE_PRICES}
             WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
             GROUP BY c.name, p.chain_id, p.item_code
-            ORDER BY fit, min(x.agorot), min(p.item_name) LIMIT %(limit)s""",
+            ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}min(x.agorot),
+                     min(p.item_name) LIMIT %(limit)s""",
         params,
     )
 
@@ -586,6 +595,7 @@ def find_products(
     chain: str | None = None,
     store_ids: list[int] | None = None,
     limit: int = 300,
+    sort_by: str = "price",
 ) -> dict:
     """Broad lexical search. Returns every product whose name or manufacturer
     contains the words, with prices; YOU (the model) must then filter the rows.
@@ -619,7 +629,11 @@ def find_products(
     e.g. "סרדינים בשמן"), then cheapest, up to `limit` rows. Chains cut long
     names (Rami Levy keeps 20 letters): `size` is the package size in ml or
     grams (from the name or the quantity fields, null if unknown) and
-    price_per_liter_or_kg compares packs of different sizes. Then use get_prices for every store."""
+    price_per_liter_or_kg compares packs of different sizes. sort_by="size_price"
+    orders by price per liter/kg instead (unknown sizes last), so big packs
+    that are cheaper per kilo are not cut off. Then use get_prices for every
+    store. Rows carry price_date, and sub_chains (e.g. "יש חסד") when an area
+    is given."""
     text, excludes = _excludes(query_text)
     groups = _expand(text)
     searched = [" ".join("/".join(alts) for alts in g) for g in groups]
@@ -627,10 +641,11 @@ def find_products(
         return {"searched": [], "match": "none", "results": [],
                 "hint": "Empty query: give one short base word, e.g. \"טונה\"."}
     limit = _limit(limit)
-    rows = _find_rows(groups, city, chain, store_ids, limit, False, excludes)
+    by_size = sort_by == "size_price"
+    rows = _find_rows(groups, city, chain, store_ids, limit, False, excludes, by_size)
     mode = "exact"
     if not rows:
-        rows = _find_rows(groups, city, chain, store_ids, limit, True, excludes)
+        rows = _find_rows(groups, city, chain, store_ids, limit, True, excludes, by_size)
         mode = "fuzzy" if rows else "none"
     where = " in this area" if (city or store_ids or chain) else ""
     if mode == "none":
@@ -642,7 +657,9 @@ def find_products(
                 "If one is what the user meant, " + FUZZY_HINT)
     elif len(rows) >= limit:
         hint = (f"Cut at limit={limit}; there are more rows. Add a second word, a city or "
-                "chain, or raise limit (max 500). Rows are cheapest first.")
+                "chain, or raise limit (max 500). Rows are cheapest first"
+                + (" per liter/kg." if by_size else "; sort_by=\"size_price\" puts the "
+                   "cheapest per liter/kg first, so big packs are not cut."))
     elif len(rows) < 5:
         hint = (f"Only {len(rows)} rows. The product may also be listed under another name: "
                 "try the brand, English spelling, a shorter word, or alternatives with \"|\". "
@@ -928,6 +945,14 @@ def compare_basket(
                  "(check_lines, \"check\": true) only as a weaker name match, e.g. "
                  "\"אטריות ביצים\" for \"ביצים\". Read their item_name: if it is the same "
                  "product, the store belongs in the ranking; if not, it lacks the line.")
+    # Lines whose products mostly carry no size (eggs, paper towels): stores
+    # may have picked different packs, so the ranking can mislead.
+    unsized = [i for i in range(n) if i in targets and targets[i] is None]
+    if unsized:
+        hint += (" Sizes were NOT compared for: " + ", ".join(lines[i]["item"] for i in unsized)
+                 + " (their names carry no size): check item_name of those lines in each store "
+                 "(pack of 12 or 30, 4 or 8 rolls) before trusting the ranking, or write the "
+                 "size in the line.")
     if stale_stores:
         hint += (f" {stale_stores} stores have old prices (\"stale\": true, see prices_date): "
                  "their chain was not updated lately, so tell the user the date and that "
@@ -936,7 +961,9 @@ def compare_basket(
         hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
                  "in the line to compare another size.")
     return {"lines": [l["item"] for l in lines],
-            "line_sizes": [{"item": lines[i]["item"], "size": targets.get(i)} for i in range(n)],
+            "line_sizes": [{"item": lines[i]["item"], "size": targets.get(i),
+                            **({"sizes_not_compared": True} if i in unsized else {})}
+                           for i in range(n)],
             "stores_with_matches": len(stores), "full_baskets_count": len(full), "hint": hint,
             "not_found": not_found,
             "full_baskets": full[:max(1, min(int(max_stores), 30))],

@@ -196,6 +196,7 @@ def test_basket_weaker_match_is_flagged(loaded):
     assert [b["lines"][0]["item_name"] for b in basket["full_baskets"]] == ["ביצים L 12 יח"]
     assert basket["baskets_to_check"][0]["check_lines"] == ["ביצים"]
     assert "baskets_to_check" in basket["hint"]
+    assert basket["line_sizes"][0].get("sizes_not_compared") and "NOT compared" in basket["hint"]
 
 
 @pytest.mark.parametrize("desc,min_qty,dp,shelf,unit", [
@@ -314,3 +315,23 @@ def test_sizes_with_double_quote_units(loaded):
                for args in (("XL TEN", 250, "מ''ל"), ("XL 330 מ''ל", None, None),
                             ("במבה", 80, "גרמים"), ("אורז 1 ק''ג", None, None))]
     assert [float(g) for g in got] == [250, 330, 80, 1000]
+
+
+def test_short_latin_word_is_a_whole_word(loaded):
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chain = conn.execute("SELECT chain_id FROM chains WHERE scraper = 'SHUFERSAL'").fetchone()[0]
+        store = conn.execute("SELECT min(store_id) FROM stores WHERE chain_id = %s", (chain,)).fetchone()[0]
+        for code, name in (("7290099977771", "מנורת חירום YGXL"), ("7290099977772", "משקה XL 330 מל")):
+            conn.execute(
+                "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+                "min_price, max_price, stores_count, seen_on) "
+                "VALUES (%s, %s, %s, %s, %s, 5, 5, 1, current_date) ON CONFLICT DO NOTHING",
+                (chain, code, name, [store], [500]))
+        conn.commit()
+    names = {r["item_name"] for r in app.find_products("XL")["results"]}
+    assert "משקה XL 330 מל" in names and "מנורת חירום YGXL" not in names
+    rows = app.find_products("חלב", sort_by="size_price")["results"]
+    assert rows
