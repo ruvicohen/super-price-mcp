@@ -1122,11 +1122,16 @@ def compare_basket(
             -- a line with no size whose products mostly give one pack count
             -- ("ביצים": 12) compares that count only
             cnt_n AS (
-                SELECT idx, cnt, count(*) AS k, sum(count(*)) OVER (PARTITION BY idx) AS tot
+                SELECT idx, cnt, count(*) AS k,
+                       sum(count(*)) FILTER (WHERE cnt IS NOT NULL) OVER (PARTITION BY idx) AS counted,
+                       sum(count(*)) OVER (PARTITION BY idx) AS tot
                 FROM fitting WHERE fit = best AND NOT wt GROUP BY idx, cnt),
+            -- half of the products that give a count give this one, and a
+            -- third or more give a count at all
             tcnt AS (
                 SELECT DISTINCT ON (idx) idx, cnt FROM cnt_n
-                WHERE cnt IS NOT NULL AND 2 * k >= tot ORDER BY idx, k DESC),
+                WHERE cnt IS NOT NULL AND 2 * k >= counted AND 3 * counted >= tot
+                ORDER BY idx, k DESC),
             sized AS (
                 SELECT f.*, t.size AS target_size, tc.cnt AS target_count,
                        CASE WHEN t.size IS NULL AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
