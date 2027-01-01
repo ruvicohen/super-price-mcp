@@ -611,6 +611,17 @@ _PLAIN = r"(ארוז|ארוזה|ארוזים|ארוזות|ברשת|רשת|בשק
 # Units and counts after a product's name: not a kind of it ("ביצים 12 יחידות").
 _UNIT_WORDS = (r"(יחידות|יחידה|יחי|גרם|גרמים|גר|ליטר|ליטרים|מל|מיליליטר|קילו|קילוגרם|"
                r"גלילים|גליל|שכבות|שכבתי|דפים|מארז|שישיית|זוג)")
+# How many units a pack holds (12 eggs, a 4-pack of tuna), for lines with no
+# weight or volume: 12 eggs are not 18 eggs.
+COUNT_SQL = r"""(CASE WHEN p.item_name ~ 'תריסר' THEN 12
+    WHEN p.item_name ~ '(רביעי)' THEN 4 WHEN p.item_name ~ '(שלישי)' THEN 3
+    WHEN p.item_name ~ '(שישי|שישיית)' THEN 6
+    ELSE coalesce(
+        (regexp_match(p.item_name, '(\d{1,3})\s*(יח|יחידות|ביצים|גלילים|שקיות|ממחטות)'))[1]::int,
+        (regexp_match(p.item_name, '(?:^|\D)(\d{1,2})\s*[*xX]\s*\d'))[1]::int,
+        (regexp_match(p.item_name, '^(\d{1,3})\s+[א-ת]'))[1]::int,
+        CASE WHEN p.unit_qty ~ '^יח' AND p.quantity BETWEEN 2 AND 100 THEN p.quantity::int END)
+    END)"""
 # Whether a product is sold by volume (true), by weight (false) or neither.
 VOLUME_SQL = r"""(CASE
     WHEN p.item_name ~ '\d\s*(מיליליטר|ליטר|מ"ל|מ''ל|מל|ל'')(?![א-ת])'
@@ -1040,7 +1051,8 @@ def compare_basket(
                        (coalesce(p.is_weighted, false) AND p.own = 0) AS fresh,
                        -- sold by volume (true) or by weight (false): 230 ml of
                        -- iced coffee is not 200 g of coffee
-                       {VOLUME_SQL} AS vol
+                       {VOLUME_SQL} AS vol,
+                       {COUNT_SQL} AS cnt
                 FROM m{i} p LEFT JOIN cf{i} cf USING (item_code)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
@@ -1107,15 +1119,25 @@ def compare_basket(
                        mode() WITHIN GROUP (ORDER BY f.vol)
                            FILTER (WHERE f.fit = f.best AND NOT f.wt AND f.vol IS NOT NULL) AS vol
                 FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
+            -- a line with no size whose products mostly give one pack count
+            -- ("ביצים": 12) compares that count only
+            cnt_n AS (
+                SELECT idx, cnt, count(*) AS k, sum(count(*)) OVER (PARTITION BY idx) AS tot
+                FROM fitting WHERE fit = best AND NOT wt GROUP BY idx, cnt),
+            tcnt AS (
+                SELECT DISTINCT ON (idx) idx, cnt FROM cnt_n
+                WHERE cnt IS NOT NULL AND 2 * k >= tot ORDER BY idx, k DESC),
             sized AS (
-                SELECT f.*, t.size AS target_size,
-                       CASE WHEN t.size IS NULL OR f.size IS NULL THEN 0
+                SELECT f.*, t.size AS target_size, tc.cnt AS target_count,
+                       CASE WHEN t.size IS NULL AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
+                                 AND f.cnt <> tc.cnt AND NOT f.wt THEN 2
+                            WHEN t.size IS NULL OR f.size IS NULL THEN 0
                             -- by volume on a line sold by weight (or the reverse)
                             WHEN f.vol IS NOT NULL AND t.vol IS NOT NULL
                                  AND f.vol <> t.vol AND NOT f.wt THEN 2
                             WHEN f.size BETWEEN t.size * 0.75 AND t.size * 1.3 THEN 0
                             ELSE 2 END AS size_class
-                FROM fitting f JOIN target t USING (idx)),
+                FROM fitting f JOIN target t USING (idx) LEFT JOIN tcnt tc USING (idx)),
             best AS (
                 SELECT DISTINCT ON (idx, chain_id, store_id) *
                 -- a product of the right size beats one whose size is unknown
@@ -1145,6 +1167,7 @@ def compare_basket(
     )
     n = len(lines)
     targets = {r["idx"]: r["target_size"] for r in rows}
+    target_counts = {r["idx"]: r["target_count"] for r in rows if r["target_count"]}
     # Share of the stores with a line that sell a product named just the
     # line ("מלפפון"); when a quarter or more do, the others only have another kind.
     seen_l: dict = {}
@@ -1457,6 +1480,7 @@ def compare_basket(
                  "in the line to compare another size.")
     return {"lines": [l["item"] for l in lines],
             "line_sizes": [{"item": lines[i]["item"], "size": targets.get(i),
+                            **({"pack_count": target_counts[i]} if i in target_counts else {}),
                             **({"sizes_not_compared": True} if i in unsized else {})}
                            for i in range(n)],
             "stores_with_matches": len(stores), "full_baskets_count": len(full), "hint": hint,
