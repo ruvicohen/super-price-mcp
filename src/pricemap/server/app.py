@@ -1334,7 +1334,9 @@ def compare_basket(
             mine = sorted(nxt[w1])
             if len(rest) >= max(3, 0.25 * total_l):
                 m1, m2 = mine[len(mine) // 2], rest[len(rest) // 2]
-                if m1 and m2 and max(m1, m2) / min(m1, m2) >= 1.5:
+                # only when that kind is the cheaper one: a dearer kind
+                # ("עגבניות מגי") cannot quietly win a basket
+                if m1 and m2 and m2 / m1 >= 1.5:
                     ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest)}
             # most stores picked one kind ("נייר טואלט לח") that costs under
             # half of what the line's products usually cost: a cheap other
