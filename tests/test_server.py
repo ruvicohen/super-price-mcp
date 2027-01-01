@@ -335,3 +335,22 @@ def test_short_latin_word_is_a_whole_word(loaded):
     assert "משקה XL 330 מל" in names and "מנורת חירום YGXL" not in names
     rows = app.find_products("חלב", sort_by="size_price")["results"]
     assert rows
+
+
+def test_whole_word_beats_prefix(loaded):
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chain = conn.execute("SELECT chain_id FROM chains WHERE scraper = 'SHUFERSAL'").fetchone()[0]
+        store = conn.execute("SELECT min(store_id) FROM stores WHERE chain_id = %s", (chain,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+            "min_price, max_price, stores_count, seen_on) "
+            "VALUES (%s, '7290099988881', 'חלבה וניל 80 גרם', %s, %s, 1, 1, 1, current_date - 5) "
+            "ON CONFLICT DO NOTHING", (chain, [store], [100]))
+        conn.commit()
+    rows = app.find_products("חלב")["results"]
+    assert rows[0]["item_name"].startswith("חלב ") and rows[0]["fit"] == 0
+    halva = next(r for r in rows if r["item_name"].startswith("חלבה"))
+    assert halva["fit"] == 0.5 and halva["stale"] is True
