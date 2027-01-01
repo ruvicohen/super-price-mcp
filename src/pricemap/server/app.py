@@ -1006,6 +1006,13 @@ def compare_basket(
     )
     n = len(lines)
     targets = {r["idx"]: r["target_size"] for r in rows}
+    # Share of the stores with a line that sell a product named just the
+    # line ("מלפפון"); when most do, the others only have another kind.
+    seen_l: dict = {}
+    for r in rows:
+        if r["size_class"] != 2:
+            seen_l.setdefault(r["idx"], []).append(bool(r["exact"]))
+    exact_share = {i: sum(v) / len(v) for i, v in seen_l.items()}
     other_size = {r["idx"] for r in rows if r["size_class"] == 2}
     stores: dict = {}
     for r in rows:
@@ -1025,12 +1032,12 @@ def compare_basket(
             "item_code": r["item_code"], "size": r["size"],
             "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
             "price_date": r["price_date"]}
-        if r["any_exact"] and not r["exact"]:
+        if exact_share.get(r["idx"], 0) >= 0.5 and not r["exact"]:
             # Other stores sell the plain product ("מלפפון"); here only
             # another kind of it ("מלפפון בחומץ").
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
-                "other stores here sell a product named just this line; this store "
+                "most stores here sell a product named just this line; this store "
                 "only has another kind of it")
         elif r["fit"] > r["best"]:
             # Other stores have a name that starts with the line ("ביצים
