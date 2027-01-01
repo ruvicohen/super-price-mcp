@@ -1133,17 +1133,18 @@ def compare_basket(
                        sum(count(*)) OVER (PARTITION BY idx) AS tot
                 FROM fitting WHERE fit = best AND NOT wt GROUP BY idx, cnt),
             -- half of the products that give a count give this one, and a
-            -- third or more give a count at all
+            -- quarter or more give a count at all
             tcnt AS (
                 SELECT * FROM unnest(%(c_idx)s::int[], %(c_cnt)s::int[]) AS gc(idx, cnt)
                 UNION ALL
                 (SELECT DISTINCT ON (idx) idx, cnt FROM cnt_n
-                 WHERE cnt IS NOT NULL AND 2 * k >= counted AND 3 * counted >= tot
+                 WHERE cnt IS NOT NULL AND 2 * k >= counted AND 4 * counted >= tot
                    AND idx <> ALL(%(c_idx)s::int[])
                  ORDER BY idx, k DESC)),
             sized AS (
                 SELECT f.*, t.size AS target_size, tc.cnt AS target_count,
-                       CASE WHEN t.size IS NULL AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
+                       CASE WHEN (t.size IS NULL OR f.idx = ANY(%(c_idx)s::int[]))
+                                 AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
                                  AND f.cnt <> tc.cnt AND NOT f.wt THEN 2
                             WHEN t.size IS NULL OR f.size IS NULL THEN 0
                             -- by volume on a line sold by weight (or the reverse)
@@ -1183,7 +1184,7 @@ def compare_basket(
     targets = {r["idx"]: r["target_size"] for r in rows}
     # a pack count is compared (and shown) only on a line with no weight or volume
     target_counts = {r["idx"]: r["target_count"] for r in rows
-                     if r["target_count"] and r["target_size"] is None}
+                     if r["target_count"] and (r["target_size"] is None or r["idx"] in c_idx)}
     # Share of the stores with a line that sell a product named just the
     # line ("מלפפון"); when a quarter or more do, the others only have another kind.
     seen_l: dict = {}
