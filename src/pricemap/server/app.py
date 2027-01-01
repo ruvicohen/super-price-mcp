@@ -1021,8 +1021,9 @@ def compare_basket(
                 -- a line with no size that many stores sell by weight (fresh
                 -- "פלפל"): a product sold by weight beats a jar
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
-                                    NOT (target_size IS NULL AND w_share >= 0.5
-                                         AND coalesce(is_weighted, false)), fit,
+                                    NOT (coalesce(is_weighted, false) AND (
+                                         (target_size IS NULL AND w_share >= 0.5)
+                                         OR (any_exact AND w_share >= 0.2))), fit,
                                     (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
             , line_med AS (
                 -- the line's median over ALL matching products in the area's
