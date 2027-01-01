@@ -994,10 +994,16 @@ def compare_basket(
         text, size = _line_size(raw[m.end():] if m else raw)
         # "טונה 4 יח": a pack count, not words to match ("4*140", "רביעיה")
         mc = re.search(r"(?<!\d)(\d{1,3})\s*(יח'?|יחידות|יחידה)(?![א-ת])", text)
-        if mc:
+        mw = re.search(r"(?<![א-ת])(רביעי+ה|רביעי+ת|שישי+ה|שישי+ת|שלישי+ה|שלישי+ת|תריסר)(?![א-ת])", text)
+        if mc or mw:
             c_idx.append(i)
-            c_cnt.append(int(mc.group(1)))
-            text = (text[:mc.start()] + " " + text[mc.end():]).strip()
+            if mc:
+                c_cnt.append(int(mc.group(1)))
+            else:
+                c_cnt.append(4 if mw.group(1).startswith("רב") else 6 if mw.group(1).startswith("שיש")
+                             else 3 if mw.group(1).startswith("של") else 12)
+            mm = mc or mw
+            text = (text[:mm.start()] + " " + text[mm.end():]).strip()
         text, excludes = _excludes(text)
         groups = _expand(text)
         lines.append({"item": raw, "qty": max(qty, 1)})
@@ -1146,7 +1152,10 @@ def compare_basket(
                        -- a count written in the line ("טונה 4 יח"): that count only,
                        -- and no size unless the line gives one too
                        CASE WHEN f.idx = ANY(%(c_idx)s::int[]) AND NOT f.wt
-                                 AND f.cnt IS DISTINCT FROM tc.cnt THEN 2
+                                 AND f.cnt IS DISTINCT FROM tc.cnt
+                                 -- a bare number equal to the count ("נייר טואלט רויאל 32")
+                                 AND NOT (f.cnt IS NULL AND f.item_name ~ ('(^|\\D)' || tc.cnt || '(\\D|$)'))
+                                 THEN 2
                             WHEN f.idx = ANY(%(c_idx)s::int[]) AND f.idx <> ALL(%(t_idx)s::int[]) THEN 0
                             WHEN t.size IS NULL
                                  AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
@@ -1237,6 +1246,11 @@ def compare_basket(
             st["lines"][r["idx"]]["check_reason"] = (
                 "many stores here sell this line by weight (fresh); this store "
                 "only has a packed kind (a jar, a dried pack...)")
+        elif (r["idx"] in t_idx and r["size"] is None and not r["is_weighted"]):
+            # the line gives a size; this product's size is unknown
+            st["lines"][r["idx"]]["check"] = True
+            st["lines"][r["idx"]]["check_reason"] = (
+                "the line gives a size, and this product's size is unknown; read its item_name")
         elif r["fit"] > r["best"]:
             # Other stores have a name that starts with the line ("ביצים
             # L"); here only a name that has it later ("אטריות ביצים"):

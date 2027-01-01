@@ -70,6 +70,10 @@ CASES = [
  (["בצל"], "חולון", [("green onion warned", lambda r, t: amb(r, "בצל") or none_of(names(r, 0), ["ירוק"]))]),
  (["עגבניות"], "תל אביב", [("no warning on tomatoes", lambda r, t: not amb(r, "עגבניות"))]),
  (["תפוח", "בננה"], "באר שבע", [("potatoes warned in a smaller city", lambda r, t: amb(r, "תפוח") or none_of(names(r, 0), ["אדמה"]))]),
+ (["טונה 4 יח"], "ראשון לציון", [("four-packs, not single cans", lambda r, t: all(b["total"] > 10 for b in r["full_baskets"][:5]) and r["full_baskets_count"] >= 25)]),
+ (["יוגורט 8 יח"], "ראשון לציון", [("packs of 8, not single cups", lambda r, t: bool(r["full_baskets"]) and all(b["total"] > 10 for b in r["full_baskets"][:5]))]),
+ (["מים 6 יח 1.5 ליטר"], "ראשון לציון", [("no 6 x 500 ml for 6 x 1.5 l", lambda r, t: none_of(names(r, 0, 5), ["500"]))]),
+ (["טונה רביעייה"], "ראשון לציון", [("count word works like 4 יח (>=25 full)", lambda r, t: r["full_baskets_count"] >= 25)]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
