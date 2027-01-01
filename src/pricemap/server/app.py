@@ -957,7 +957,7 @@ def compare_basket(
                            p.max_price, ac.ids, {PLAIN_NAME} AS plain, {rank} AS own
                     FROM products p JOIN area_chain ac USING (chain_id)
                     WHERE p.store_ids && ac.ids AND {match}),
-                cf{i} AS (
+                cf{i} AS MATERIALIZED (
                     SELECT c.item_code, z.fit, z.size
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
