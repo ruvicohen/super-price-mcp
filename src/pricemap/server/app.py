@@ -1006,11 +1006,24 @@ def compare_basket(
             -- whose name starts with the line ("פלפל אדום", "מלפפון"); then
             -- the line has no pack size and fresh wins over jars and spices.
             -- Tuna or olives, sold by weight in a few delis, stay packed lines.
+            -- ...and only when the fresh price (per kg) is close to the packed
+            -- one: cucumbers 8.90 a kg and a jar 7.90 are the same purchase;
+            -- tuna at 50 a kg is a fish counter, not a 5.00 can.
+            wprice AS (
+                SELECT idx,
+                       percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) FILTER (WHERE fresh)
+                           AS fresh_med,
+                       percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot)
+                           FILTER (WHERE NOT coalesce(is_weighted, false)) AS packed_med
+                FROM fitting0 GROUP BY idx),
             wshare AS (
-                SELECT idx, avg(w::int) AS w_share FROM (
-                    SELECT idx, chain_id, store_id, bool_or(fresh) AS w
-                    FROM fitting0 GROUP BY 1, 2, 3) z
-                GROUP BY idx),
+                SELECT z.idx, CASE WHEN wp.packed_med IS NULL
+                                     OR wp.fresh_med <= 2 * wp.packed_med
+                                   THEN avg(w::int) ELSE 0 END AS w_share
+                FROM (SELECT idx, chain_id, store_id, bool_or(fresh) AS w
+                      FROM fitting0 GROUP BY 1, 2, 3) z
+                JOIN wprice wp USING (idx)
+                GROUP BY z.idx, wp.packed_med, wp.fresh_med),
             fitting AS (SELECT f.*, ws.w_share, coalesce(f.is_weighted, false) AS wt
                         FROM fitting0 f JOIN wshare ws USING (idx)),
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
