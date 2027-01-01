@@ -497,6 +497,27 @@ def _excludes(query_text: str) -> tuple[str, list[str]]:
     return " ".join(keep), [w[1:] for w in drop]
 
 
+def _number_forms(w: str) -> list[str]:
+    """Hebrew singular/plural forms of a word: "מגבת" -> "מגבות",
+    "עגבניות" -> "עגבניה", "מלפפון" -> "מלפפונים". Forms under 4 letters are
+    left out ("ביצים" -> "ביצה" but not "ביצ")."""
+    if not re.fullmatch(r"[א-ת]{3,}", w):
+        return []
+    to_final = str.maketrans("כמנפצ", "ךםןףץ")
+    from_final = str.maketrans("ךםןףץ", "כמנפצ")
+    if w.endswith("ות"):
+        forms = [w[:-2] + "ה", w[:-2] + "ת"]
+    elif w.endswith("ים"):
+        forms = [w[:-3] + w[-3].translate(to_final), w[:-2] + "ה"]
+    elif w[-1] in "הת":
+        forms = [w[:-1] + "ות"]
+    elif w[-1] in "יו":
+        forms = []
+    else:
+        forms = [w[:-1] + w[-1].translate(from_final) + "ים"]
+    return [f for f in forms if len(f) >= 4 and f != w]
+
+
 def _expand(query_text: str) -> list[list[list[str]]]:
     """Search groups. "|" separates alternatives (a row may match any group);
     in a group every word must match, and a word matches itself, itself
@@ -512,6 +533,7 @@ def _expand(query_text: str) -> list[list[list[str]]]:
             alts = [w] + ([stripped[w]] if stripped[w] != w else [])
             for key in {w.lower(), stripped[w].lower()}:
                 alts += [a for a in aliases.get(key, []) if a.lower() not in map(str.lower, alts)]
+            alts += [f for f in _number_forms(w) if f not in alts]
             words.append(alts)
         if words and words not in out:
             out.append(words)
@@ -542,6 +564,11 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
                 elif fuzzy:
                     params[key] = alt
                     parts.append(f"%({key})s <%% {columns[0]}")
+                elif ai > 0 and alts[0].endswith(alt) and len(alts[0]) == len(alt) + 1:
+                    # The word without a Hebrew prefix letter ("כלים" -> "לים")
+                    # only at the start of a word, not inside one ("סגולים").
+                    params[key] = "(^|[^א-ת])" + re.escape(alt)
+                    parts += [f"{col} ~* %({key})s" for col in columns]
                 elif re.fullmatch(r"[A-Za-z]{1,3}", alt):
                     # Short Latin words (XL, TEN) as whole words only, not
                     # inside model codes like "YGXL".
@@ -560,6 +587,12 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
     return cond
 
 
+# The name in Hebrew letters only, without one-letter words and words that
+# do not change what fresh produce is ("עגבניה ארוזה טריה ק\"ג" -> "עגבניה").
+_PLAIN = r"(ארוז|ארוזה|ארוזים|ארוזות|במשקל|טרי|טריה|טריים|טריות|מובחר|מובחרת|מובחרים|מובחרות|לקג|קג|יח|סוג|[א-ת])"
+PLAIN_NAME = ("trim(regexp_replace(regexp_replace("
+              "regexp_replace(p.item_name, '[^א-ת]+', ' ', 'g'), "
+              "'(^| )" + _PLAIN + "(?= |$)', '', 'g'), '\\s+', ' ', 'g'))")
 PACK_WORDS = ("מארז", "מארזי", "ארוז", "ארוזות", "שישיית", "שישייה", "רביעיית", "רביעייה",
               "שלישיית", "זוג", "חבילת", "חבילה", "תריסר", "גליל", "קרטון", "מבצע")
 
@@ -575,17 +608,17 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
     # "שישיית מגבות נייר", "מארז 4 טונה"): rank the name without them.
     column = (f"regexp_replace({column}, '^((\\d\\S*|{'|'.join(PACK_WORDS)})\\s+)+', '')")
     for gi, group in enumerate(groups):
-        alts = list(group[0])
-        # Hebrew plurals: "מגבת" -> "מגבות", "טונה" -> "טונות", "גליל" -> "גלילים"
-        for w in group[0][:1]:
-            if re.fullmatch(r"[א-ת]{3,}", w):
-                stem = w[:-1] if w[-1] in "הת" else w
-                alts += [f for f in (stem + "ות", w + "ים") if f not in alts]
+        # Singular/plural forms ("מגבות" for "מגבת") rank as prefix matches.
+        plurals = _number_forms(group[0][0]) if group[0] else []
+        alts = list(group[0]) + [f for f in plurals if f not in group[0]]
         for ai, alt in enumerate(alts):
             key = f"{name}_{gi}_{ai}"
             params[key] = alt.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params[key + "w"] = "^" + re.escape(alt) + "([^א-תA-Za-z]|$)"
-            cases.append(f"CASE WHEN {column} ~* %({key}w)s THEN 0 "
+            # A plural ranks as a prefix match: "מלפפונים חמוצים" is not
+            # "מלפפון", but "שישיית מגבות נייר" is still close to "מגבת נייר".
+            top = "0.5" if alt in plurals else "0"
+            cases.append(f"CASE WHEN {column} ~* %({key}w)s THEN {top} "
                          f"WHEN {column} ILIKE %({key})s || '%%' THEN 0.5 "
                          f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
     return f"LEAST({', '.join(cases)})" if cases else "2"
@@ -889,6 +922,14 @@ def compare_basket(
                            code_col="p.item_code", excludes=excludes)
         rank = _rank_sql(groups, "p.item_name", params, f"r{i}")
         rank_q = _rank_sql(groups, "q.item_name", params, f"r{i}")
+        # A product named just the line ("מלפפון", "עגבניה ארוזה") wins in a
+        # store over longer names ("מלפפונים חמוצים", "עגבניות מרוסקות").
+        exact = []
+        for g in groups:
+            words = [w[0] for w in g]
+            exact.append(" ".join(words))
+            exact += [" ".join(words[:-1] + [f]) for f in _number_forms(words[-1])]
+        params[f"x{i}"] = exact
         # The same barcode in every chain: one chain's name can mislead
         # ("ביצים דק 200 גר' (נודלס)" is "אטריות ביצים" elsewhere), so the fit
         # is the median over the chains' names (the worse one on a tie), and the
@@ -896,7 +937,9 @@ def compare_basket(
         selects.append(
             f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity,
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
-                       coalesce(cf.fit, {rank}) AS fit,
+                       {PLAIN_NAME} = ANY(%(x{i})s) AS exact,
+                       CASE WHEN {PLAIN_NAME} = ANY(%(x{i})s) THEN 0
+                            ELSE coalesce(cf.fit, {rank}) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
                            AS size
                 FROM products p JOIN area_chain ac USING (chain_id)
@@ -945,7 +988,7 @@ def compare_basket(
             best AS (
                 SELECT DISTINCT ON (idx, chain_id, store_id) *
                 -- a product of the right size beats one whose size is unknown
-                FROM sized ORDER BY idx, chain_id, store_id, size_class, fit,
+                FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact, fit,
                                     (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
             , line_med AS (
                 -- the line's median over ALL matching products in the area's

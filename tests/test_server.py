@@ -456,4 +456,28 @@ def test_pack_words_and_plurals_rank_first(loaded):
     fits = {r["item_name"]: r["fit"] for r in app.find_products("ביצים")["results"]}
     assert fits["12 ביצים טריות M"] == 0
     fits = {r["item_name"]: r["fit"] for r in app.find_products("מגבת")["results"]}
-    assert fits.get("שישיית מגבות נייר טאצ") == 0
+    assert fits.get("שישיית מגבות נייר טאצ") == 0.5  # a plural ranks as a prefix
+
+
+def test_basket_prefers_the_plain_product(loaded):
+    """"מלפפון" is the vegetable, not "מלפפונים חמוצים" (cheaper, same start);
+    "כלים" does not match inside "סגולים"."""
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chain = conn.execute("SELECT chain_id FROM chains WHERE scraper = 'RAMI_LEVY'").fetchone()[0]
+        store = conn.execute("SELECT min(store_id) FROM stores WHERE chain_id = %s", (chain,)).fetchone()[0]
+        for code, name, agorot in (("7290099944441", "מלפפונים חמוצים במלח", 590),
+                                   ("7290099944442", "מלפפון ארוז", 990),
+                                   ("7290099944443", "סבון גוף ירקות סגולים", 990)):
+            conn.execute(
+                "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+                "min_price, max_price, stores_count, seen_on) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, 1, current_date) ON CONFLICT DO NOTHING",
+                (chain, code, name, [store], [agorot], agorot / 100, agorot / 100))
+        conn.commit()
+    basket = app.compare_basket(["מלפפון"], chain="RAMI_LEVY")
+    assert basket["full_baskets"][0]["lines"][0]["item_name"] == "מלפפון ארוז"
+    names = {r["item_name"] for r in app.find_products("סבון כלים")["results"]}
+    assert "סבון גוף ירקות סגולים" not in names
