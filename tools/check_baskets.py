@@ -72,7 +72,7 @@ CASES = [
 bad = total = 0
 for items, city, checks in CASES:
     t = time.time()
-    try: r, err = basket(items, city), None
+    try: r, err = basket(items, city, 12 if items == ["תפוח"] else 5), None  # the apple warning once depended on max_stores
     except Exception as e: r, err = None, repr(e)[:120]
     t = time.time() - t
     print(f"\n{city} {items if len(items) < 7 else str(len(items)) + ' lines'}  {t:.1f}s  full={r and r['full_baskets_count']}")
