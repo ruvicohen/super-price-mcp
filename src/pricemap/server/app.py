@@ -998,7 +998,7 @@ def compare_basket(
                 -- produce many stores sell by weight has no size ("פלפל": fresh
                 -- by weight, or a jar)
                 SELECT f.idx, coalesce(max(g.size), CASE
-                       WHEN max(f.w_share) >= 0.25 THEN NULL
+                       WHEN max(f.w_share) >= 0.5 THEN NULL
                        WHEN 2 * count(f.size) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
                             >= count(*) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
                        THEN mode() WITHIN GROUP (ORDER BY f.size)
@@ -1017,7 +1017,7 @@ def compare_basket(
                 -- a line with no size that many stores sell by weight (fresh
                 -- "פלפל"): a product sold by weight beats a jar
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
-                                    NOT (target_size IS NULL AND w_share >= 0.25
+                                    NOT (target_size IS NULL AND w_share >= 0.5
                                          AND coalesce(is_weighted, false)), fit,
                                     (size IS NULL AND target_size IS NOT NULL), agorot, item_name)
             , line_med AS (
@@ -1077,7 +1077,7 @@ def compare_basket(
             st["lines"][r["idx"]]["check_reason"] = (
                 "many stores here sell a product named just this line; this store "
                 "only has another kind of it")
-        elif (targets.get(r["idx"]) is None and float(r["w_share"] or 0) >= 0.25
+        elif (targets.get(r["idx"]) is None and float(r["w_share"] or 0) >= 0.5
               and not r["is_weighted"]):
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
