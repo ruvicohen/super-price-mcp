@@ -248,6 +248,8 @@ def pack_chain(price_files: dict[int, Path]) -> tuple[str | None, dict[str, Pack
         for row in parsed.items:
             if row.item_code in seen_here:  # a file can list an item twice
                 continue
+            if row.price is None or row.price <= 0:  # 0.00 = no price, not free
+                continue
             seen_here.add(row.item_code)
             entry = products.get(row.item_code)
             if entry is None:

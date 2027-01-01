@@ -399,3 +399,20 @@ def test_size_most_chains_give_and_one_drop_per_item(loaded):
     drops = [r for r in app.get_price_drops() if r["item_code"] == "7290111346088"]
     # one row per chain (יש חסד shown apart), none repeated
     assert len({r["chain_name"] for r in drops}) == len(drops)
+
+
+def test_zero_price_is_no_price(loaded):
+    import psycopg
+
+    app = loaded
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        chain = conn.execute("SELECT chain_id FROM chains WHERE scraper = 'RAMI_LEVY'").fetchone()[0]
+        store = conn.execute("SELECT min(store_id) FROM stores WHERE chain_id = %s", (chain,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+            "min_price, max_price, stores_count, seen_on) "
+            "VALUES (%s, '7290099966661', 'זזזבדיקה אפס', %s, '{0}', 0, 0, 1, current_date) "
+            "ON CONFLICT DO NOTHING", (chain, [store]))
+        conn.commit()
+    assert app.find_products("זזזבדיקה")["results"] == []
+    assert app.compare_basket(["זזזבדיקה"], chain="RAMI_LEVY")["full_baskets"] == []
