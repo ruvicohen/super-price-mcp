@@ -1249,6 +1249,8 @@ def compare_basket(
     # stores' picks by the word after the line's words; two big groups = ask.
     # Judged on every store and again on the baskets the answer shows (the
     # ranked full ones and the first to check): either one is enough.
+    line_med_ils = {i: float(m) / 100 for i, m in line_median.items() if m}
+    unsized_set = set(unsized)
     ambiguous = {}
     for i, group in [(i, g) for g in (full + unsure, full[:max(1, min(int(max_stores), 30))] + unsure[:5])
                      for i in range(n)]:
@@ -1277,6 +1279,14 @@ def compare_basket(
                 m1, m2 = mine[len(mine) // 2], rest[len(rest) // 2]
                 if m1 and m2 and max(m1, m2) / min(m1, m2) >= 1.5:
                     ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest)}
+            # most stores picked one kind ("נייר טואלט לח") that costs under
+            # half of what the line's products usually cost: a cheap other
+            # kind, not the usual product (no size compared on this line)
+            lm = line_med_ils.get(i)
+            if (lines[i]["item"] not in ambiguous and w1 and i in unsized_set
+                    and c1 >= 0.5 * total_l and lm and mine[len(mine) // 2] < 0.5 * lm):
+                ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest),
+                                               "usual price of the line's products": lm}
     for st in full + unsure:
         for l in st["lines"]:
             if l["item"] in ambiguous:

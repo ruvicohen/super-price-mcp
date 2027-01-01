@@ -53,6 +53,10 @@ CASES = [
  (["תירס"], "בני ברק", [("many full baskets (>=28)", lambda r, t: r["full_baskets_count"] >= 28)]),
  (["שמן קנולה 1 ליטר"], "חיפה", [("full litre before 900 ml", lambda r, t: not r["full_baskets"][0]["lines"][0].get("other_size_than_line"))]),
  (["בצל", "גזר", "תפוח", "לימון"], "באר שבע", [("apple/potato warning", lambda r, t: amb(r, "תפוח"))]),
+ (["נייר טואלט", "טישו"], "פתח תקווה", [  # asked for by muse, post 214
+   ("wet paper warned or not first", lambda r, t: amb(r, "נייר טואלט") or none_of(names(r, 0), ["לח"])),
+   ("tissue count not read as grams", lambda r, t: size(r, 1) is None),
+   ("cut list says so", lambda r, t: all("more_products" in v for v in r["line_variants"].values() if len(v["products"]) >= 8))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
