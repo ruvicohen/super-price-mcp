@@ -701,7 +701,8 @@ def find_products(
     "סרדינים בשמן"; judged over the barcode's names in all chains), then cheapest, up to `limit` rows. Chains cut long
     names (Rami Levy keeps 20 letters): `size` is the package size in ml or
     grams (from the name or the quantity fields, null if unknown) and
-    price_per_liter_or_kg compares packs of different sizes. sort_by="size_price"
+    price_per_liter_or_kg compares packs of different sizes (a size is the one most chains give the
+    barcode; for jars and cans the full net weight, not the drained weight). sort_by="size_price"
     orders by price per liter/kg instead (unknown sizes last), so big packs
     that are cheaper per kilo are not cut off. Then use get_prices for every
     store. Rows carry price_date ("stale": true when older than 2 days: tell the
@@ -992,6 +993,27 @@ def compare_basket(
             st["total_of_found"] = total
             st["_n"] = len(found)
             partial.append(st)
+    # A line with no size to compare (toilet paper, eggs) can decide the
+    # ranking with a much smaller pack: a price under 40% of that line's
+    # median price in the full baskets sends the basket to baskets_to_check.
+    unsized_idx = [i for i in range(n) if i in targets and targets[i] is None]
+    cheap_pack = set()
+    for i in unsized_idx:
+        item = lines[i]["item"]
+        prices = sorted(l["price"] for st in full for l in st["lines"] if l["item"] == item)
+        if len(prices) >= 3:
+            med = prices[len(prices) // 2]
+            for st in full:
+                for l in st["lines"]:
+                    if l["item"] == item and l["price"] < 0.4 * med:
+                        l["check"] = True
+                        l["check_reason"] = (f"{l['price']} is under 40% of this line's median "
+                                             f"price {med}: maybe a smaller pack")
+                        cheap_pack.add(id(st))
+    for st in [st for st in full if id(st) in cheap_pack]:
+        full.remove(st)
+        st["check_lines"] = [l["item"] for l in st["lines"] if l.get("check")]
+        unsure.append(st)
     full.sort(key=lambda st: st["total"])
     unsure.sort(key=lambda st: st["total"])
     partial.sort(key=lambda st: (-st["_n"], st["total_of_found"]))
@@ -1027,7 +1049,8 @@ def compare_basket(
     unsized = [i for i in range(n) if i in targets and targets[i] is None]
     if unsized:
         hint += (" Sizes were NOT compared for: " + ", ".join(lines[i]["item"] for i in unsized)
-                 + " (their names carry no size): check item_name of those lines in each store "
+                 + " (their names carry no size); a basket whose price for such a line is under 40% "
+                 "of the usual one is moved to baskets_to_check. Check item_name of those lines in each store "
                  "(pack of 12 or 30, 4 or 8 rolls) before trusting the ranking, or write the "
                  "size in the line.")
     # The products each line got in the ranked stores: the cheapest match can
@@ -1040,15 +1063,18 @@ def compare_basket(
         for i, l in enumerate(st["lines"]):
             names = variants.setdefault(l["item"], {})
             if l.get("item_name"):
-                names[l["item_name"]] = names.get(l["item_name"], 0) + 1
+                c, lo = names.get(l["item_name"], (0, l["price"]))
+                names[l["item_name"]] = (c + 1, min(lo, l["price"]))
     # most used first, with the number of stores that got it
     in_shown = {l.get("item_name") for st in shown for l in st["lines"]}
     out = {}
     for k, v in variants.items():
         if len(v) < 2:
             continue
-        ranked = sorted(v.items(), key=lambda x: (x[0] not in in_shown, -x[1]))
-        out[k] = {"products": [{"item_name": n, "stores": c} for n, c in ranked[:8]],
+        ranked = sorted(v.items(), key=lambda x: (x[0] not in in_shown, -x[1][0]))
+        out[k] = {"products": [{"item_name": n, "stores": c, "lowest_price": lo,
+                                **({"in_returned_baskets": True} if n in in_shown else {})}
+                               for n, (c, lo) in ranked[:8]],
                   **({"more_products": len(ranked) - 8} if len(ranked) > 8 else {})}
     variants = out
     if variants:
