@@ -1247,11 +1247,14 @@ def compare_basket(
                  "size in the line.")
     # A line that means two things ("תפוח": apples or "תפוח אדמה"): group the
     # stores' picks by the word after the line's words; two big groups = ask.
+    # Judged on the baskets the answer shows (the ranked full ones and the
+    # first to check), since those are what the reader compares.
+    seen_baskets = full[:max(1, min(int(max_stores), 30))] + unsure[:5]
     ambiguous = {}
     for i in range(n):
         words = lines[i]["item"].split()
         nxt: dict = {}
-        for st in full + unsure:
+        for st in seen_baskets:
             for l in st["lines"]:
                 if l["item"] != lines[i]["item"] or not l.get("item_name"):
                     continue
