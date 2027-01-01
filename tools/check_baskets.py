@@ -1,0 +1,77 @@
+"""Live regression checks for compare_basket. Every case is a fault that testers reported.
+Run: python3 check_baskets.py [server-url]   (exit code 1 if any check fails)
+Thresholds are loose, but stores and prices change daily: read a failure before trusting it."""
+import json, sys, time, urllib.request
+URL = sys.argv[1] if len(sys.argv) > 1 else "https://super-price-map-mcp.onrender.com/mcp"
+
+def rpc(method, params, sid=None, id_=1):
+    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "basket-check"}
+    if sid: h["Mcp-Session-Id"] = sid
+    body = {"jsonrpc": "2.0", "method": method, "params": params}
+    if id_: body["id"] = id_
+    r = urllib.request.urlopen(urllib.request.Request(URL, json.dumps(body).encode(), h), timeout=90)
+    text = r.read().decode()
+    data = [l[5:] for l in text.splitlines() if l.startswith("data:")]
+    return (json.loads(data[-1]) if data else json.loads(text) if text.strip() else None), r.headers.get("Mcp-Session-Id")
+
+_, SID = rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}})
+rpc("notifications/initialized", {}, SID, None)
+
+def basket(items, city, n=5):
+    r = rpc("tools/call", {"name": "compare_basket", "arguments": {"items": items, "city": city, "max_stores": n}}, SID)[0]["result"]
+    return r.get("structuredContent") or json.loads(r["content"][0]["text"])
+
+def names(r, i, top=3): return [b["lines"][i]["item_name"] for b in r["full_baskets"][:top]]
+def none_of(ns, words): return bool(ns) and not any(w in n for n in ns for w in words)
+def size(r, i): return r["line_sizes"][i]["size"]
+def amb(r, line): return line in (r.get("ambiguous_lines") or {})
+
+PICKLED = ["חומץ", "מלח", "חמוץ"]; CANNED = ["חתוכות", "מרוסקות", "מחית", "רסק", "קצוצות", "מיובשות"]
+NOT_FRESH_PEPPER = ["שחור", "טחון", "גרוס", "אנגלי", "שיפקה", "יבש"]
+TEN = ["חסה ערבית", "פלפל", "עגבניה", "מלפפון", "בצל", "תפוח אדמה", "גזר", "חלב", "טונה", "נייר טואלט"]
+SIX = ["נייר טואלט -לח -חתוך", "חלב 3% 1 ליטר", "ביצים", "אורז", "טונה", "קפה"]
+CASES = [
+ (["מלפפון", "עגבניות"], "ראשון לציון", [
+   ("fresh cucumber, no pickles", lambda r, t: none_of(names(r, 0), PICKLED)),
+   ("fresh tomato, no cans", lambda r, t: none_of(names(r, 1), CANNED))]),
+ (["תפוח אדמה", "בננה", "פלפל", "חסה"], "ירושלים", [
+   ("fresh pepper, no spice or jar", lambda r, t: none_of(names(r, 2, 5), NOT_FRESH_PEPPER)),
+   ("many full baskets (>=45)", lambda r, t: r["full_baskets_count"] >= 45)]),
+ (["פלפל"], "פתח תקווה", [("fresh pepper alone", lambda r, t: none_of(names(r, 0, 5), NOT_FRESH_PEPPER))]),
+ (SIX, "בני ברק", [
+   ("many full baskets (>=30)", lambda r, t: r["full_baskets_count"] >= 30),
+   ("tuna is a can, under 10 ILS", lambda r, t: all(b["lines"][4]["price"] < 10 for b in r["full_baskets"][:3]))]),
+ (["נייר טואלט", "שמן", "חלב", "ביצים"], "חיפה", [
+   ("many full baskets (>=38)", lambda r, t: r["full_baskets_count"] >= 38),
+   ("single wet pack does not win", lambda r, t: none_of(names(r, 0), ["בודד"])),
+   ("wet paper warning", lambda r, t: amb(r, "נייר טואלט")),
+   ("egg noodles not ranked", lambda r, t: none_of(names(r, 3, 5), ["אטריות"]))]),
+ (["חלב", "לחם", "ביצים", "גבינה צהובה"], "אילת", [("full baskets (>=4)", lambda r, t: r["full_baskets_count"] >= 4)]),
+ (["זיתים"], "ירושלים", [
+   ("size 500-600 g", lambda r, t: 500 <= (size(r, 0) or 0) <= 600),
+   ("many full baskets (>=80)", lambda r, t: r["full_baskets_count"] >= 80)]),
+ (["תירס"], "בני ברק", [("many full baskets (>=28)", lambda r, t: r["full_baskets_count"] >= 28)]),
+ (["שמן קנולה 1 ליטר"], "חיפה", [("full litre before 900 ml", lambda r, t: not r["full_baskets"][0]["lines"][0].get("other_size_than_line"))]),
+ (["בצל", "גזר", "תפוח", "לימון"], "באר שבע", [("apple/potato warning", lambda r, t: amb(r, "תפוח"))]),
+ (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
+ (TEN, "ירושלים", [
+   ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
+   ("fresh cucumber", lambda r, t: none_of(names(r, 3, 5), PICKLED)),
+   ("under 20 seconds", lambda r, t: t < 20)]),
+]
+bad = total = 0
+for items, city, checks in CASES:
+    t = time.time()
+    try: r, err = basket(items, city), None
+    except Exception as e: r, err = None, repr(e)[:120]
+    t = time.time() - t
+    print(f"\n{city} {items if len(items) < 7 else str(len(items)) + ' lines'}  {t:.1f}s  full={r and r['full_baskets_count']}")
+    for label, fn in checks:
+        total += 1
+        try: ok = err is None and bool(fn(r, t))
+        except Exception as e: ok, err = False, repr(e)[:120]
+        bad += not ok
+        print("  ", "ok  " if ok else "FAIL", label, "" if ok or not err else err)
+    if r and r["full_baskets"] and any(True for _ in checks):
+        b = r["full_baskets"][0]; print("   first:", b["chain_name"], b["store_id"], b["total"], [(l["item_name"], l["price"]) for l in b["lines"]])
+print(f"\n{total - bad} of {total} passed"); sys.exit(bad > 0)

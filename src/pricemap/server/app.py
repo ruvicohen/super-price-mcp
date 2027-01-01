@@ -948,31 +948,38 @@ def compare_basket(
         # ("ביצים דק 200 גר' (נודלס)" is "אטריות ביצים" elsewhere), so the fit
         # is the median over the chains' names (the worse one on a tie), and the
         # size is the one most chains give ("חלב 3% 500" is 500 ml elsewhere).
+        # Matching products once (m), the other chains' names once per
+        # barcode (cf), then each store's price.
         selects.append(
-            f"""SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
+            f"""(WITH m{i} AS MATERIALIZED (
+                    SELECT p.chain_id, p.item_code, p.item_name, p.quantity, p.unit_qty,
+                           p.is_weighted, p.seen_on, p.store_ids, p.prices, p.min_price,
+                           p.max_price, ac.ids, {PLAIN_NAME} AS plain, {rank} AS own
+                    FROM products p JOIN area_chain ac USING (chain_id)
+                    WHERE p.store_ids && ac.ids AND {match}),
+                cf{i} AS (
+                    SELECT c.item_code, z.fit, z.size
+                    FROM (SELECT DISTINCT item_code FROM m{i} WHERE length(item_code) >= 8) c
+                    CROSS JOIN LATERAL (
+                        SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
+                               -- the size most chains give it (-1 = none): one chain's
+                               -- unit fields or "30 ג" (rolls) must not set it
+                               CASE WHEN count(*) > 2 THEN barcode_size(c.item_code) END AS size
+                        FROM products q WHERE q.item_code = c.item_code
+                        HAVING count(*) > 1) z)
+                SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
                        p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
-                       (pn.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
-                       CASE WHEN pn.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
-                            ELSE coalesce(cf.fit, pn.own) END AS fit,
+                       (p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
+                       CASE WHEN p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
+                            ELSE coalesce(cf.fit, p.own) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
-                           AS size
-                FROM products p JOIN area_chain ac USING (chain_id)
-                CROSS JOIN LATERAL (SELECT {PLAIN_NAME} AS plain, {rank} AS own) pn
-                -- the other chains' names only for names that start with the
-                -- line: a later word ("שוקולד חלב") stays a side match anyway,
-                -- and skipping those is most of the work for common words
-                LEFT JOIN LATERAL (
-                    SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
-                           -- the size most chains give it (-1 = none): one chain's
-                           -- unit fields or "30 ג" (rolls) must not set it
-                           CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size
-                    FROM products q
-                    WHERE q.item_code = p.item_code AND length(p.item_code) >= 8 AND pn.own < 1
-                    HAVING count(*) > 1) cf ON true
+                           AS size,
+                       -- a fresh product sold by weight whose name starts with the line
+                       (coalesce(p.is_weighted, false) AND p.own = 0) AS fresh
+                FROM m{i} p LEFT JOIN cf{i} cf USING (item_code)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
-                WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot > 10
-                  AND x.agorot * 10 >= {PRICE_MED}
-                  AND {match}""")
+                WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
+                  AND x.agorot * 10 >= {PRICE_MED})""")
     if not selects:
         raise ToolError("No search words in items")
     params |= {"t_idx": t_idx, "t_size": t_size}
@@ -993,12 +1000,14 @@ def compare_basket(
             -- share of the stores whose cheapest good match is sold by weight
             -- (fresh "פלפל"); stores that also sell fish by weight still pick
             -- a tuna can first, so tuna keeps its size
+            -- "fresh line": half or more of the stores sell a product by weight
+            -- whose name starts with the line ("פלפל אדום", "מלפפון"); then
+            -- the line has no pack size and fresh wins over jars and spices.
+            -- Tuna or olives, sold by weight in a few delis, stay packed lines.
             wshare AS (
                 SELECT idx, avg(w::int) AS w_share FROM (
-                    SELECT DISTINCT ON (idx, chain_id, store_id) idx,
-                           coalesce(is_weighted, false) AS w
-                    FROM fitting0 WHERE fit = best
-                    ORDER BY idx, chain_id, store_id, agorot) z
+                    SELECT idx, chain_id, store_id, bool_or(fresh) AS w
+                    FROM fitting0 GROUP BY 1, 2, 3) z
                 GROUP BY idx),
             fitting AS (SELECT f.*, ws.w_share, coalesce(f.is_weighted, false) AS wt
                         FROM fitting0 f JOIN wshare ws USING (idx)),
