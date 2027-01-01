@@ -1168,7 +1168,9 @@ def compare_basket(
                     continue
                 name = re.sub(r"[^א-ת ]", " ", l["item_name"]).split()
                 k = next((j for j, w in enumerate(name) if words and w.startswith(words[-1][:3])), None)
-                after = name[k + 1] if k is not None and k + 1 < len(name) else ""
+                # the next word that says something ("ארוז", "טרי" do not)
+                after = next((w for w in (name[k + 1:] if k is not None else [])
+                              if not re.fullmatch(_PLAIN, w)), "")
                 nxt.setdefault(after, []).append(l["price"])
         total_l = sum(len(v) for v in nxt.values())
         big = sorted(((len(v), w) for w, v in nxt.items()
