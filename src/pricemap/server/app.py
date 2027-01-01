@@ -978,13 +978,18 @@ def compare_basket(
             cand AS ({" UNION ALL ".join(selects)}),
             -- a mere substring match ("סרדינים בשמן" for "שמן") only counts
             -- when no store has a real match
-            fitting AS (
+            fitting0 AS (
                 SELECT * FROM (SELECT *, min(fit) OVER (PARTITION BY idx) AS best,
-                                      bool_or(exact) OVER (PARTITION BY idx) AS any_exact,
-                                      avg(CASE WHEN is_weighted THEN 1 ELSE 0 END)
-                                          OVER (PARTITION BY idx) AS w_share
+                                      bool_or(exact) OVER (PARTITION BY idx) AS any_exact
                                FROM cand) c
                 WHERE fit <= greatest(best, 1)),
+            -- share of the stores that sell a good match by weight (fresh)
+            wshare AS (
+                SELECT idx, avg(w::int) AS w_share FROM (
+                    SELECT idx, chain_id, store_id, bool_or(coalesce(is_weighted, false)) AS w
+                    FROM fitting0 WHERE fit = best GROUP BY 1, 2, 3) z
+                GROUP BY idx),
+            fitting AS (SELECT f.*, ws.w_share FROM fitting0 f JOIN wshare ws USING (idx)),
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
             target AS (
                 -- no target size when most matches have none (eggs: "12 יח")
