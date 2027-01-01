@@ -1032,7 +1032,10 @@ def compare_basket(
             "item_code": r["item_code"], "size": r["size"],
             "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
             "price_date": r["price_date"]}
-        if exact_share.get(r["idx"], 0) >= 0.25 and not r["exact"]:
+        if (targets.get(r["idx"]) is None and exact_share.get(r["idx"], 0) >= 0.25
+                and not r["exact"]):
+            # only for lines with no size to compare (fresh produce is sold
+            # by weight): a sized line is already compared at one size
             # Other stores sell the plain product ("מלפפון"); here only
             # another kind of it ("מלפפון בחומץ").
             st["lines"][r["idx"]]["check"] = True
