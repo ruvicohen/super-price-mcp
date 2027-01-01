@@ -628,7 +628,8 @@ PACK_WORDS = ("מארז", "מארזי", "ארוז", "ארוזות", "שישיי�
               "שלישיית", "זוג", "חבילת", "חבילה", "תריסר", "גליל", "קרטון", "מבצע")
 
 
-def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: str = "r") -> str:
+def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: str = "r",
+              lift: bool = True) -> str:
     """How well a name fits, 0 best. Product names start with what the
     product is ("שמן קנולה 1 ליטר", but "סרדינים בשמן סויה"), so:
     0 = the name starts with the word as a whole word ("חלב 3%"),
@@ -653,7 +654,7 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
             params[key] = "(^|[^א-תA-Za-z])(" + "|".join(re.escape(f) for f in forms) + ")"
             # on the whole name: "12 ביצים טריות M" has the line's "12" first
             others.append(f"{raw_column} ~* %({key})s")
-        lift = f"CASE WHEN {' AND '.join(others)} THEN 0 ELSE 1 END" if others else None
+        lift_g = f"CASE WHEN {' AND '.join(others)} THEN 0 ELSE 1 END" if others and lift else None
         for ai, alt in enumerate(alts):
             key = f"{name}_{gi}_{ai}"
             params[key] = alt.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -668,11 +669,28 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
             case = (f"CASE WHEN {column} ~* %({key}w)s THEN {top} "
                     f"WHEN {column} ILIKE %({key})s || '%%' THEN 0.5 "
                     f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
-            cases.append(f"GREATEST({case}, {lift})" if lift else case)
+            cases.append(f"GREATEST({case}, {lift_g})" if lift_g else case)
     if not cases:
         return "2"
     # the cleaned name once per row, not once per alternative
     return f"(SELECT LEAST({', '.join(cases).replace(column, 'rn.n')}) FROM (SELECT {column} AS n) rn)"
+
+
+def _lift_sql(groups: list[list[list[str]]], column: str, params: dict, name: str) -> str:
+    """1 when the line's other words do not all start a word of this name
+    (0 otherwise, the best over the "|" alternatives). Judged on the store's
+    own name: other chains often leave out "12" or "M", so the barcode's
+    consensus over chains judges only what the product is."""
+    cases = []
+    for gi, group in enumerate(groups):
+        others = []
+        for wi, word in enumerate(group[1:]):
+            forms = list(word) + [f for f in _number_forms(word[0]) if f not in word]
+            key = f"{name}_{gi}_l{wi}"
+            params[key] = "(^|[^א-תA-Za-z])(" + "|".join(re.escape(f) for f in forms) + ")"
+            others.append(f"{column} ~* %({key})s")
+        cases.append(f"CASE WHEN {' AND '.join(others)} THEN 0 ELSE 1 END" if others else "0")
+    return f"LEAST({', '.join(cases)})" if cases else "0"
 
 
 def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_size=False):
@@ -691,7 +709,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     # The fit is the median over the barcode's names in every chain (the
     # worse on a tie), as in compare_basket: "ביצים דק (נודלס)" is
     # "אטריות ביצים" elsewhere, so it is not ranked as eggs.
-    rank_q = _rank_sql(groups, "q.item_name", params, "rq")
+    rank_q = _rank_sql(groups, "q.item_name", params, "rq", lift=False)
     consensus = f"""LEFT JOIN LATERAL (
             SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
                    CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size
@@ -700,8 +718,8 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     # The size most chains give the barcode (-1 = most give none): one chain's
     # "30 ג" (30 rolls) or eggs in grams must not set the size.
     size = f"(CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)"
-    rank = (f"(CASE WHEN {own} THEN coalesce(cf.fit, {_rank_sql(groups, 'p.item_name', params)})"
-            " ELSE 1 END)")
+    rank = (f"(CASE WHEN {own} THEN GREATEST(coalesce(cf.fit, {_rank_sql(groups, 'p.item_name', params)}),"
+            f" {_lift_sql(groups, 'p.item_name', params, 'lf')}) ELSE 1 END)")
     stale = "p.seen_on < current_date - 2"
     def by_chain():
             return query(
@@ -972,7 +990,8 @@ def compare_basket(
         match = _match_sql(groups, ["p.item_name", "p.manufacturer"], params, f"b{i}",
                            code_col="p.item_code", excludes=excludes)
         rank = _rank_sql(groups, "p.item_name", params, f"r{i}")
-        rank_q = _rank_sql(groups, "q.item_name", params, f"r{i}")
+        rank_q = _rank_sql(groups, "q.item_name", params, f"r{i}", lift=False)
+        lift_p = _lift_sql(groups, "p.item_name", params, f"lf{i}")
         # Fresh produce sold by weight and named just the line ("מלפפון",
         # "עגבניה ארוזה") wins in a store over longer names ("מלפפונים
         # חמוצים", "עגבניות מרוסקות"). Packed goods (eggs) are not affected.
@@ -1012,7 +1031,7 @@ def compare_basket(
                        (p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
                        (p.plain = ANY(%(x{i})s)) AS plain_eq,
                        CASE WHEN p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
-                            ELSE coalesce(cf.fit, p.own) END AS fit,
+                            ELSE GREATEST(coalesce(cf.fit, p.own), {lift_p}) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
                            AS size,
                        -- a fresh product sold by weight whose name starts with the line
