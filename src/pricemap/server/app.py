@@ -320,12 +320,12 @@ STORE_PRICES = """
     FROM products p
     JOIN chains c USING (chain_id)
     CROSS JOIN LATERAL (SELECT * FROM unnest(p.store_ids, p.prices) AS u(store_id, agorot)
-                        WHERE u.agorot > 0) x  -- 0.00 is no price, not free
+                        WHERE u.agorot >= 10) x  -- 0.00 or 0.01 is no price
     LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
 """
-# The lowest price above 0 of a packed row.
-MIN_PRICE = ("(CASE WHEN p.min_price > 0 THEN p.min_price ELSE "
-             "(SELECT min(v) FROM unnest(p.prices) v WHERE v > 0) / 100.0 END)")
+# The lowest real price (10 agorot or more) of a packed row.
+MIN_PRICE = ("(CASE WHEN p.min_price >= 0.1 THEN p.min_price ELSE "
+             "(SELECT min(v) FROM unnest(p.prices) v WHERE v >= 10) / 100.0 END)")
 
 
 def _codes(item_codes: list[str]) -> list[str]:
@@ -611,7 +611,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                     FROM products p JOIN chains c USING (chain_id)
                     {consensus}
                     WHERE {CHAIN_FILTER} AND {match} AND NOT (p.chain_id = ANY(%(split_ids)s))
-                      AND p.max_price > 0
+                      AND p.max_price >= 0.1
                     ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}{MIN_PRICE},
                              p.item_name LIMIT %(limit)s""",
                 params,
@@ -890,7 +890,7 @@ def compare_basket(
                     WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
                     HAVING count(*) > 1) cf ON true
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
-                WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot > 0
+                WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot >= 10
                   AND {match}""")
     if not selects:
         raise ToolError("No search words in items")
@@ -1345,7 +1345,7 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
                 JOIN chains c ON c.chain_id = p.chain_id
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
-                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot > 0
+                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot >= 10
             )
             SELECT w.item_code, w.label,
                    min(sp.item_name) AS item_name,

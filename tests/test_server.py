@@ -413,6 +413,15 @@ def test_zero_price_is_no_price(loaded):
             "min_price, max_price, stores_count, seen_on) "
             "VALUES (%s, '7290099966661', 'זזזבדיקה אפס', %s, '{0}', 0, 0, 1, current_date) "
             "ON CONFLICT DO NOTHING", (chain, [store]))
+        conn.execute(
+            "INSERT INTO products (chain_id, item_code, item_name, store_ids, prices, "
+            "min_price, max_price, stores_count, seen_on) "
+            "VALUES (%s, '7290099966662', 'זזזבדיקה אגורה', %s, '{1}', 0.01, 0.01, 1, current_date) "
+            "ON CONFLICT DO NOTHING", (chain, [store]))
+        got = [conn.execute("SELECT item_size(%s, %s::numeric, %s)", a).fetchone()[0] for a in (
+            ("נייר טואלט טוטו 48 ג", 48, "לא ידוע"), ("נייר טואלט פסטל 40ג", 495, "מטרים"),
+            ("במבה 80 ג", None, None))]
+        assert got[:2] == [None, None] and float(got[2]) == 80
         conn.commit()
     assert app.find_products("זזזבדיקה")["results"] == []
     assert app.compare_basket(["זזזבדיקה"], chain="RAMI_LEVY")["full_baskets"] == []

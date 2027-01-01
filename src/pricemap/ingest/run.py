@@ -211,6 +211,9 @@ class Packed:
     prices: array.array = field(default_factory=lambda: array.array("i"))
 
 
+MIN_REAL_PRICE = Decimal("0.10")
+
+
 def agorot(price: Decimal) -> int:
     return int((price * 100).to_integral_value())
 
@@ -248,7 +251,8 @@ def pack_chain(price_files: dict[int, Path]) -> tuple[str | None, dict[str, Pack
         for row in parsed.items:
             if row.item_code in seen_here:  # a file can list an item twice
                 continue
-            if row.price is None or row.price <= 0:  # 0.00 = no price, not free
+            # 0.00 or 0.01 is a placeholder for "no price", not a real price
+            if row.price is None or row.price < MIN_REAL_PRICE:
                 continue
             seen_here.add(row.item_code)
             entry = products.get(row.item_code)
