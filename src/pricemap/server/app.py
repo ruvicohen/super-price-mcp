@@ -975,10 +975,13 @@ def compare_basket(
             given AS (SELECT * FROM unnest(%(t_idx)s::int[], %(t_size)s::numeric[]) AS g(idx, size)),
             target AS (
                 -- no target size when most matches have none (eggs: "12 יח")
+                -- when some stores sell a product named just the line
+                -- ("מלפפון", by weight), the size comes from those only
                 SELECT f.idx, coalesce(max(g.size), CASE
-                       WHEN 2 * count(f.size) FILTER (WHERE f.fit = f.best)
-                            >= count(*) FILTER (WHERE f.fit = f.best)
-                       THEN mode() WITHIN GROUP (ORDER BY f.size) FILTER (WHERE f.fit = f.best)
+                       WHEN 2 * count(f.size) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
+                            >= count(*) FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
+                       THEN mode() WITHIN GROUP (ORDER BY f.size)
+                                FILTER (WHERE f.fit = f.best AND f.exact >= f.any_exact)
                        END) AS size
                 FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
             sized AS (
