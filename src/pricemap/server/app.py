@@ -1354,6 +1354,26 @@ def compare_basket(
                     and max(pm, mine[len(mine) // 2]) / min(pm, mine[len(mine) // 2]) >= 1.4):
                 ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest),
                                                "price of products named just the line": pm}
+    # The wrong kind gathers among the cheapest stores (wet paper, potatoes
+    # for "תפוח"): over the 30 cheapest full baskets, whatever max_stores is,
+    # one kind picked by more than half that costs well under the line's
+    # usual price is a warning too.
+    top30 = full[:30]
+    for i in unsized:
+        if lines[i]["item"] in ambiguous or not top30:
+            continue
+        groups30: dict = {}
+        for st in top30:
+            for l in st["lines"]:
+                if l["item"] == lines[i]["item"] and l.get("item_name"):
+                    groups30.setdefault(_next_word(lines[i]["item"], l["item_name"]), []).append(l["price"])
+        tot = sum(len(v) for v in groups30.values())
+        w1, v1 = max(((w, v) for w, v in groups30.items() if w), key=lambda x: len(x[1]),
+                     default=("", []))
+        lm = line_med_ils.get(i)
+        if w1 and len(v1) * 2 > tot and lm and sorted(v1)[len(v1) // 2] * 1.4 <= lm:
+            ambiguous[lines[i]["item"]] = {w1: len(v1), "of the cheapest full baskets": tot,
+                                           "usual price of the line's products": lm}
     for st in full + unsure:
         for l in st["lines"]:
             if l["item"] in ambiguous:
