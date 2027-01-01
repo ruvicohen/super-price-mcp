@@ -1048,6 +1048,9 @@ def compare_basket(
             "item_code": r["item_code"], "size": r["size"],
             "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
             **({"fresh_by_weight": True} if r["exact"] else {}),
+            # within the -25%/+30% window but not the same size: say so
+            **({"other_size_than_line": True} if r["size"] and r["target_size"]
+               and abs(float(r["size"]) / float(r["target_size"]) - 1) > 0.05 else {}),
             **({"_weighted": True} if r["is_weighted"] else {}),
             "price_date": r["price_date"]}
         if (targets.get(r["idx"]) is None and exact_share.get(r["idx"], 0) >= 0.25
