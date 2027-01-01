@@ -251,8 +251,8 @@ def pack_chain(price_files: dict[int, Path]) -> tuple[str | None, dict[str, Pack
         for row in parsed.items:
             if row.item_code in seen_here:  # a file can list an item twice
                 continue
-            # 0.00 or 0.01 is a placeholder for "no price", not a real price
-            if row.price is None or row.price < MIN_REAL_PRICE:
+            # 0.10 or less is a placeholder for "no price", not a real price
+            if row.price is None or row.price <= MIN_REAL_PRICE:
                 continue
             seen_here.add(row.item_code)
             entry = products.get(row.item_code)

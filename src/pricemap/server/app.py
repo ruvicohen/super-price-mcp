@@ -320,13 +320,13 @@ STORE_PRICES = """
     FROM products p
     JOIN chains c USING (chain_id)
     CROSS JOIN LATERAL (SELECT * FROM unnest(p.store_ids, p.prices) AS u(store_id, agorot)
-                        WHERE u.agorot >= 10 AND u.agorot * 10 >= p.max_price * 100) x
-    -- 0.00, 0.01, or under a tenth of the same product top price: a placeholder
+                        WHERE u.agorot > 10 AND u.agorot * 10 >= p.max_price * 100) x
+    -- 0.10 or less, or under a tenth of the same product top price: a placeholder
     LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
 """
 # The lowest real price (10 agorot or more) of a packed row.
-MIN_PRICE = ("(CASE WHEN p.min_price >= 0.1 AND p.min_price * 10 >= p.max_price THEN p.min_price ELSE "
-             "(SELECT min(v) FROM unnest(p.prices) v WHERE v >= 10 AND v * 10 >= p.max_price * 100) / 100.0 END)")
+MIN_PRICE = ("(CASE WHEN p.min_price > 0.1 AND p.min_price * 10 >= p.max_price THEN p.min_price ELSE "
+             "(SELECT min(v) FROM unnest(p.prices) v WHERE v > 10 AND v * 10 >= p.max_price * 100) / 100.0 END)")
 
 
 def _codes(item_codes: list[str]) -> list[str]:
@@ -612,7 +612,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                     FROM products p JOIN chains c USING (chain_id)
                     {consensus}
                     WHERE {CHAIN_FILTER} AND {match} AND NOT (p.chain_id = ANY(%(split_ids)s))
-                      AND p.max_price >= 0.1
+                      AND p.max_price > 0.1
                     ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}{MIN_PRICE},
                              p.item_name LIMIT %(limit)s""",
                 params,
@@ -891,7 +891,7 @@ def compare_basket(
                     WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
                     HAVING count(*) > 1) cf ON true
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
-                WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot >= 10
+                WHERE p.store_ids && ac.ids AND x.store_id = ANY(ac.ids) AND x.agorot > 10
                   AND x.agorot * 10 >= p.max_price * 100
                   AND {match}""")
     if not selects:
@@ -1030,15 +1030,18 @@ def compare_basket(
     # be another kind of the product ("נייר טואלט לח" for "נייר טואלט").
     shown = full[:max(1, min(int(max_stores), 30))]
     variants = {}
-    for st in shown:
+    for st in full + unsure:  # all of them: the shown few may agree on a wrong kind
         for i, l in enumerate(st["lines"]):
-            names = variants.setdefault(l["item"], [])
-            if l.get("item_name") and l["item_name"] not in names:
-                names.append(l["item_name"])
-    variants = {k: v[:8] for k, v in variants.items() if len(v) > 1}
+            names = variants.setdefault(l["item"], {})
+            if l.get("item_name"):
+                names[l["item_name"]] = names.get(l["item_name"], 0) + 1
+    # most used first, with the number of stores that got it
+    variants = {k: [{"item_name": n, "stores": c} for n, c in
+                    sorted(v.items(), key=lambda x: -x[1])[:8]]
+                for k, v in variants.items() if len(v) > 1}
     if variants:
-        hint += (" line_variants lists the different products each line got in the ranked "
-                 "stores: if one is another kind than the user meant (wet, pre-cut, diet...), "
+        hint += (" line_variants lists the different products each line got in the stores "
+                 "with every line: if one is another kind than the user meant (wet, pre-cut, diet...), "
                  "call again with \"-word\" in that line to leave it out (\"נייר טואלט -לח\").")
     if stale_stores:
         hint += (f" {stale_stores} stores have old prices (\"stale\": true, see prices_date): "
@@ -1361,7 +1364,7 @@ def get_watchlist(chain: str | None = None, city: str | None = None) -> list[dic
                 JOIN chains c ON c.chain_id = p.chain_id
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 LEFT JOIN stores s ON s.chain_id = p.chain_id AND s.store_id = x.store_id
-                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot >= 10 AND x.agorot * 10 >= p.max_price * 100
+                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND x.agorot > 10 AND x.agorot * 10 >= p.max_price * 100
             )
             SELECT w.item_code, w.label,
                    min(sp.item_name) AS item_name,
