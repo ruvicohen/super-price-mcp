@@ -1126,8 +1126,13 @@ def compare_basket(
                            p.max_price, ac.ids, {PLAIN_NAME} AS plain, {rank} AS own,
                            {match} AS own_hit
                     FROM products p JOIN area_chain ac USING (chain_id)
+                    -- found in the one scan of names (alias): by its own name, or by
+                    -- another chain's name of the same barcode
                     WHERE p.store_ids && ac.ids
-                      AND ({match} OR p.item_code IN (SELECT item_code FROM alias WHERE hit[{ai}]))),
+                      AND p.item_code IN (SELECT item_code FROM alias WHERE hit[{ai}])
+                      AND (length(p.item_code) >= 8
+                           OR (p.chain_id, p.item_code) IN
+                              (SELECT chain_id, item_code FROM alias WHERE hit[{ai}]))),
                 cf{i} AS MATERIALIZED (
                     SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift
                     -- names with the line only inside a word never win: skip them
@@ -1180,11 +1185,13 @@ def compare_basket(
                 WHERE {CHAIN_FILTER} AND {CITY_FILTER}
                   AND (%(store_ids)s::int[] IS NULL OR s.store_id = ANY(%(store_ids)s))),
             area_chain AS (SELECT chain_id, array_agg(store_id) AS ids FROM area GROUP BY chain_id),
-            -- barcodes whose name in some chain has a line's words, per line
+            -- every product whose name has a line's words, per line, in one
+            -- scan of all names (each line's matches and its barcodes' names
+            -- in other chains come from it)
             alias AS MATERIALIZED (
-                SELECT q.item_code, ARRAY[{", ".join(alias_conds)}] AS hit
+                SELECT q.chain_id, q.item_code, ARRAY[{", ".join(alias_conds)}] AS hit
                 FROM products q
-                WHERE length(q.item_code) >= 8 AND ({" OR ".join(alias_conds)})),
+                WHERE {" OR ".join(alias_conds)}),
             cand AS ({" UNION ALL ".join(selects)}),
             -- a mere substring match ("סרדינים בשמן" for "שמן") only counts
             -- when no store has a real match
