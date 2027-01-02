@@ -617,9 +617,11 @@ COUNT_SQL = r"""(CASE WHEN p.item_name ~ 'תריסר' THEN 12
     WHEN p.item_name ~ '(רביעי)' THEN 4 WHEN p.item_name ~ '(שלישי)' THEN 3
     WHEN p.item_name ~ '(שישי|שישיית)' THEN 6
     ELSE coalesce(
-        (regexp_match(p.item_name, '(\d{1,3})\s*(יח|יחידות|ביצים|גלילים|שקיות|ממחטות)'))[1]::int,
+        (regexp_match(p.item_name, '(\d{1,3})\s*(יח|יחידות|ביצים|גליל|שקיות|ממחטות)'))[1]::int,
         (regexp_match(p.item_name, '(?:^|\D)(\d{1,2})\s*[*xX]\s*\d'))[1]::int,
         (regexp_match(p.item_name, '^(\d{1,3})\s+[א-ת]'))[1]::int,
+        -- "6מגבות נייר": a count touching the word, but not a unit ("1ליטר")
+        (regexp_match(p.item_name, '^(\d{1,2})(?!(ג|גר|גרם|מל|ל|ליטר|ק|קג|מ"ל|ק"ג)([^א-ת]|$))[א-ת]'))[1]::int,
         CASE WHEN p.unit_qty ~ '^יח' AND p.quantity BETWEEN 2 AND 100 THEN p.quantity::int END)
     END)"""
 # Whether a product is sold by volume (true), by weight (false) or neither.
@@ -1038,8 +1040,8 @@ def compare_basket(
         m = BASKET_QTY.match(raw)
         qty = int(m.group(1)) if m else 1
         text, size = _line_size(raw[m.end():] if m else raw)
-        # "טונה 4 יח": a pack count, not words to match ("4*140", "רביעיה")
-        mc = re.search(r"(?<!\d)(\d{1,3})\s*(יח'?|יחידות|יחידה)(?![א-ת])", text)
+        # "טונה 4 יח", "נייר מגבת 6 גלילים": a pack count, not words to match ("4*140", "רביעיה")
+        mc = re.search(r"(?<!\d)(\d{1,3})\s*(יח'?|יחידות|יחידה|גלילים|גליל)(?![א-ת])", text)
         mw = re.search(r"(?<![א-ת])(רביעי+ה|רביעי+ת|שישי+ה|שישי+ת|שלישי+ה|שלישי+ת|תריסר)(?![א-ת])", text)
         if mc or mw:
             c_idx.append(i)
@@ -1063,6 +1065,12 @@ def compare_basket(
         rank = _rank_sql(groups, "p.item_name", params, f"r{i}")
         rank_q = _rank_sql(groups, "q.item_name", params, f"r{i}", lift=False)
         lift_p = _lift_sql(groups, "p.item_name", params, f"lf{i}")
+        # The same barcode under another chain's name: chains cut long names
+        # ("חיתולי פמפרס פרימיום" is "... מידה 4" elsewhere), so a line also
+        # finds the barcodes whose name in any chain has all its words.
+        other = _match_sql(groups, ["q.item_name", "q.manufacturer"], params, f"bq{i}",
+                           code_col="q.item_code", excludes=excludes)
+        lift_q = _lift_sql(groups, "q.item_name", params, f"lf{i}")
         # Fresh produce sold by weight and named just the line ("מלפפון",
         # "עגבניה ארוזה") wins in a store over longer names ("מלפפונים
         # חמוצים", "עגבניות מרוסקות"). Packed goods (eggs) are not affected.
@@ -1080,17 +1088,23 @@ def compare_basket(
         # Matching products once (m), the other chains' names once per
         # barcode (cf), then each store's price.
         selects.append(
-            f"""(WITH m{i} AS MATERIALIZED (
+            f"""(WITH a{i} AS MATERIALIZED (
+                    SELECT DISTINCT q.item_code FROM products q
+                    WHERE length(q.item_code) >= 8 AND {other}),
+                m{i} AS MATERIALIZED (
                     SELECT p.chain_id, p.item_code, p.item_name, p.quantity, p.unit_qty,
                            p.is_weighted, p.seen_on, p.store_ids, p.prices, p.min_price,
-                           p.max_price, ac.ids, {PLAIN_NAME} AS plain, {rank} AS own
+                           p.max_price, ac.ids, {PLAIN_NAME} AS plain, {rank} AS own,
+                           {match} AS own_hit
                     FROM products p JOIN area_chain ac USING (chain_id)
-                    WHERE p.store_ids && ac.ids AND {match}),
+                    WHERE p.store_ids && ac.ids
+                      AND ({match} OR p.item_code IN (SELECT item_code FROM a{i}))),
                 cf{i} AS MATERIALIZED (
-                    SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed
+                    SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
-                          WHERE length(item_code) >= 8 AND (own < 2 OR item_code = %(bc{i})s)) c
+                          WHERE length(item_code) >= 8
+                            AND (own < 2 OR NOT own_hit OR item_code = %(bc{i})s)) c
                     CROSS JOIN LATERAL (
                         SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
                                -- the size most chains give it (-1 = none): one chain's
@@ -1104,6 +1118,8 @@ def compare_basket(
                                     THEN mode() WITHIN GROUP (ORDER BY {COUNT_SQL.replace("p.", "q.")})
                                END AS cnt
                                , percentile_disc(0.5) WITHIN GROUP (ORDER BY q.max_price) AS bmed
+                               -- the line's other words in any chain's name of it
+                               , min({lift_q}) AS lift
                         FROM products q WHERE q.item_code = c.item_code
                         HAVING count(*) > 1) z)
                 SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
@@ -1111,7 +1127,8 @@ def compare_basket(
                        (p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
                        (p.plain = ANY(%(x{i})s)) AS plain_eq,
                        CASE WHEN p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
-                            ELSE GREATEST(coalesce(cf.fit, p.own), {lift_p}) END AS fit,
+                            ELSE GREATEST(coalesce(cf.fit, p.own),
+                                          LEAST({lift_p}, coalesce(cf.lift, 1))) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
                            AS size,
                        -- a fresh product sold by weight whose name starts with the line
