@@ -1097,7 +1097,7 @@ def compare_basket(
                        -- sold by volume (true) or by weight (false): 230 ml of
                        -- iced coffee is not 200 g of coffee
                        {VOLUME_SQL} AS vol,
-                       coalesce({COUNT_SQL}, cf.cnt) AS cnt,
+                       coalesce({COUNT_SQL}, cf.cnt) AS cnt, p.own AS own_fit,
                        cf.bmed
                 FROM m{i} p LEFT JOIN cf{i} cf USING (item_code)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
@@ -1235,10 +1235,44 @@ def compare_basket(
         params,
     )
     n = len(lines)
+    # Lines compared by pack count ("בירה 6 יח"): one unit's size per product.
+    # Chains give a can (330), the whole pack (1980) or nothing ("6*330" in
+    # the name); sizes and the ranking then compare one unit.
+    cnt_idx = {r["idx"] for r in rows if r["target_count"] and r["target_size"] is None
+               or r["idx"] in c_idx}
+    # (only on lines that write the count; "ביצים" alone keeps its sizes)
+    if set(c_idx) & cnt_idx:
+        def _unit(r, smallest):
+            m = re.search(r"(\d{1,2})\s*[*xX]\s*(\d+(?:\.\d+)?)", r["item_name"] or "")
+            if m:
+                u = float(m.group(2))
+                return u * 1000 if u < 10 else u
+            size, cnt = r["size"], r["cnt"]
+            if size and cnt and cnt > 1 and float(size) >= 0.75 * cnt * smallest:
+                return float(size) / cnt
+            return float(size) if size else None
+        smallest: dict = {}
+        for r in rows:
+            if r["idx"] in c_idx and r["size"]:
+                smallest[r["idx"]] = min(smallest.get(r["idx"], float(r["size"])), float(r["size"]))
+        units: dict = {}
+        for r in rows:
+            if r["idx"] in c_idx and not r["is_weighted"]:
+                r["unit_size"] = _unit(r, smallest.get(r["idx"], 1e9))
+                if r["unit_size"]:
+                    units.setdefault(r["idx"], []).append(round(r["unit_size"]))
+        unit_target = {i: max(set(v), key=v.count) for i, v in units.items()}
+        for r in rows:
+            if r["idx"] in unit_target and r.get("unit_size"):
+                r["pack_size"] = r["size"]
+                r["size"] = round(r["unit_size"], 1)
+                r["target_size"] = unit_target[r["idx"]]
+            elif r["idx"] in unit_target:
+                r["target_size"] = unit_target[r["idx"]]
     targets = {r["idx"]: r["target_size"] for r in rows}
     # a pack count is compared (and shown) only on a line with no weight or volume
     target_counts = {r["idx"]: r["target_count"] for r in rows
-                     if r["target_count"] and (r["target_size"] is None or r["idx"] in c_idx)}
+                     if r["target_count"] and r["idx"] in cnt_idx}
     # Share of the stores with a line that sell a product named just the
     # line ("מלפפון"); when a quarter or more do, the others only have another kind.
     seen_l: dict = {}
@@ -1270,7 +1304,8 @@ def compare_basket(
             # "4*160 גרם": the size is one unit's, the price the pack's
             # (a size already near count x the line's smallest unit is the whole pack)
             "price_per_liter_or_kg": _per_unit(
-                r["agorot"], float(r["size"]) * r["cnt"]
+                r["agorot"], float(r["size"]) * r["cnt"] if r.get("unit_size") and r["cnt"]
+                else float(r["size"]) * r["cnt"]
                 if r["size"] and r["cnt"] and r["cnt"] > 1
                 and float(r["size"]) < 0.75 * r["cnt"] * unit_min.get(r["idx"], float(r["size"]))
                 and (r["target_count"] or re.search(r"\d\s*[*xX]\s*\d", r["item_name"] or ""))
@@ -1309,7 +1344,10 @@ def compare_basket(
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
                 "the line gives a size, and this product's size is unknown; read its item_name")
-        elif r["fit"] > r["best"]:
+        elif r["fit"] > r["best"] and not (
+                r["idx"] in cnt_idx and r["cnt"] == r["target_count"] and r["own_fit"] <= r["best"]):
+            # (on a pack-count line, a pack of the right count whose own name
+            # starts with the line is the product, whatever other chains call it)
             # Other stores have a name that starts with the line ("ביצים
             # L"); here only a name that has it later ("אטריות ביצים"):
             # maybe the same product under a brand, maybe another product.
@@ -1395,7 +1433,7 @@ def compare_basket(
                                # only a near size: 640 g may be the whole 4-pack
                                # of a 160 g line
                                and 0.75 <= float(l["size"]) / float(sizes_t[l["item"]]) <= 1.3
-                               and l["item"] not in count_lines else 1)
+                               else 1)
             for l in st["lines"])
         day = str(st.get("prices_date") or "")[:10].replace("-", "")
         # stores with old prices after the fresh ones

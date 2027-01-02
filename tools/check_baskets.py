@@ -85,6 +85,11 @@ CASES = [
  (["קפה נמס 200 גרם", "סוכר 1 קג"], "אשדוד", [("3 in 1 mix is not instant coffee", lambda r, t: none_of(names(r, 0, 5), ["3 ב 1", "3 ב-1", "3ב1"]))]),
  (["טונה 4 יח"], "אשדוד", [("whole-pack sizes (560, 640 g) are not scaled as one unit", lambda r, t: bool(r["full_baskets"]) and min(b["total"] for b in r["full_baskets"]) > 0.9 * r["full_baskets"][0]["total"])]),
  (["בירה 6 יח"], "חולון", [("whole-pack sizes (1980 ml) are not scaled as one unit", lambda r, t: bool(r["full_baskets"]) and min(b["total"] for b in r["full_baskets"]) > 0.9 * r["full_baskets"][0]["total"])]),
+ (["טונה 4 יח", "יוגורט 8 יח", "חלב 3% 1 ליטר", "פסטה 500 גרם", "אורז 1 קג", "שמן קנולה 1 ליטר"], "רחובות", [  # post 270
+   ("8-pack named brand first (7290116936635) is ranked, not in baskets_to_check", lambda r, t: not any(l["item_code"] == "7290116936635" and l.get("check") for b in r["baskets_to_check"] for l in b["lines"]))]),
+ (["טונה 4 יח", "בירה 6 יח", "חלב 3% 1 ליטר", "אורז 1 קג", "קוטג' 250", "שמן קנולה 1 ליטר", "פסטה 500"], "נתניה", [  # post 268
+   ("6 x 275 ml beer does not win over 6 x 330", lambda r, t: none_of(names(r, 1, 1), ["275"])),
+   ("beer unit size is 330, not 500", lambda r, t: size(r, 1) == 330)]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
