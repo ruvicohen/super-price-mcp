@@ -1103,6 +1103,98 @@ def compare_basket(
     `not_found` matched nothing in the area: search them with find_products
     (`not_found_try` gives shorter words for long lines: every word must match).
     Shelf prices, without promotions."""
+    return _basket_kinds(items, city, chain, store_ids, max_stores)
+
+
+_KIND_META = ("other words", "usual price of the line's products",
+              "of the stores with the cheapest pick", "price of products named just the line")
+
+
+def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
+    """A line whose cheap end is another kind ("נייר טואלט" -> wet wipes, under
+    the line's usual price): each store gets the product without that word
+    instead; a store with only that kind, or a pick still far under the usual
+    price (cut paper), goes to baskets_to_check. Judged by ambiguous_lines."""
+    res = _compare_basket(items, city, chain, store_ids, max(int(max_stores), 30))
+    amb = res.get("ambiguous_lines") or {}
+    redo = {}
+    for raw in items:
+        d = amb.get(raw)
+        if not d or "usual price of the line's products" not in d or " -" in f" {raw}":
+            continue
+        word = next((k for k in d if k not in _KIND_META), "")
+        if word and word not in raw:
+            redo[raw] = (word, float(d["usual price of the line's products"]))
+    if not redo:
+        return _trim_basket(res, max_stores)
+    alt = {}
+    for raw, (word, usual) in redo.items():
+        r2 = _compare_basket([f"{raw} -{word}"], city, chain, store_ids, 10 ** 6, cap=10 ** 6)
+        for st in r2["full_baskets"] + r2["baskets_to_check"]:
+            alt[(raw, st["chain_id"], st["store_id"])] = st["lines"][0]
+    full, unsure = [], []
+    for st in res["full_baskets"] + res["baskets_to_check"]:
+        for k, l in enumerate(st["lines"]):
+            if l["item"] not in redo:
+                continue
+            word, usual = redo[l["item"]]
+            new = alt.get((l["item"], st["chain_id"], st["store_id"]))
+            if new is not None:
+                new = {**new, "item": l["item"], "qty": l["qty"],
+                       "line_total": round(new["price"] * l["qty"], 2)}
+                new.pop("check", None)
+                new.pop("check_reason", None)
+                if new["price"] < 0.5 * usual:
+                    new["check"] = True
+                    new["check_reason"] = (f"{new['price']} is under half of the usual price "
+                                           f"{usual} of this line's products: maybe another kind")
+                st["lines"][k] = new
+            else:
+                l["check"] = True
+                l["check_reason"] = (f'this store has only "{word}" for this line '
+                                     "(another kind than the line?)")
+        st["total"] = round(sum(l["line_total"] for l in st["lines"]), 2)
+        st.pop("size_adjusted_total", None)
+        chk = [l["item"] for l in st["lines"] if l.get("check")]
+        if chk:
+            st["check_lines"] = chk
+            unsure.append(st)
+        else:
+            st.pop("check_lines", None)
+            full.append(st)
+    key = lambda st: (bool(st.get("stale")), st["total"])  # noqa: E731
+    res["full_baskets"] = sorted(full, key=key)
+    res["baskets_to_check"] = sorted(unsure, key=key)
+    res["full_baskets_count"] = len(full)
+    for raw, (word, _) in redo.items():
+        amb[raw]["picked"] = (f'products without "{word}"; stores with only that kind '
+                              "are in baskets_to_check")
+    # cheapest per line: from the baskets without a check
+    for c in res.get("cheapest_per_line") or []:
+        if c.get("item") in redo:
+            picks = [(l, st) for st in res["full_baskets"] for l in st["lines"]
+                     if l["item"] == c["item"]]
+            if picks:
+                b, st = min(picks, key=lambda x: (bool(x[1].get("stale")), x[0]["price"]))
+                c.update({"price": b["price"], "item_name": b.get("item_name"),
+                          "size": b.get("size"), "price_date": b.get("price_date"),
+                          "store": f'{st["chain_name"]} - {st["store_name"]}',
+                          "sub_chain": st.get("sub_chain")})
+    res["hint"] = (f"Lines {', '.join(redo)}: the cheapest products were another kind "
+                   f"({', '.join(w for w, _ in redo.values())}); stores got the product "
+                   "without it (see ambiguous_lines). "
+                   + res["hint"].replace("WARNING: the first basket may not be what the user "
+                                         "meant", "Note"))
+    return _trim_basket(res, max_stores)
+
+
+def _trim_basket(res: dict, max_stores) -> dict:
+    res["full_baskets"] = res["full_baskets"][:max(1, min(int(max_stores), 30))]
+    res["baskets_to_check"] = res["baskets_to_check"][:5]
+    return res
+
+
+def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30) -> dict:
     if not (city or chain or store_ids):
         raise ToolError("Give a city, chain or store_ids for the basket comparison.")
     if not items:
@@ -1859,7 +1951,7 @@ def compare_basket(
                  "the user or call again with a second word or \"-word\" (\"תפוח -אדמה\").")
     # The products each line got in the ranked stores: the cheapest match can
     # be another kind of the product ("נייר טואלט לח" for "נייר טואלט").
-    shown = full[:max(1, min(int(max_stores), 30))]
+    shown = full[:max(1, min(int(max_stores), cap))]
     if shown:
         unknown = [l["item"] for l in shown[0]["lines"]
                    if l.get("size") is None and sizes_t.get(l["item"]) and not l.get("fresh_by_weight")]
@@ -1924,7 +2016,7 @@ def compare_basket(
                if any(len(l.split()) >= 3 for l in not_found) else {}),
             "full_baskets": shown, "line_variants": variants,
             **({"ambiguous_lines": ambiguous} if ambiguous else {}),
-            "baskets_to_check": unsure[:5],
+            "baskets_to_check": unsure[:5 if cap == 30 else cap],
             "partial_baskets": partial[:5], "cheapest_per_line": per_line}
 
 
