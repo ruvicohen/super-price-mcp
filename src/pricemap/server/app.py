@@ -1129,10 +1129,12 @@ def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
         return _trim_basket(res, max_stores)
     alt = {}
     for raw, (word, usual) in redo.items():
-        r2 = _compare_basket([f"{raw} -{word}"], city, chain, store_ids, 10 ** 6, cap=10 ** 6)
+        r2 = _compare_basket([f"{raw} -{word}"], city, chain, store_ids, 10 ** 6, cap=10 ** 6,
+                             floors=[round(usual * 50)])
         for st in r2["full_baskets"] + r2["baskets_to_check"]:
             alt[(raw, st["chain_id"], st["store_id"])] = st["lines"][0]
     full, unsure = [], []
+    n_full = len(res["full_baskets"])
     for st in res["full_baskets"] + res["baskets_to_check"]:
         for k, l in enumerate(st["lines"]):
             if l["item"] not in redo:
@@ -1165,7 +1167,7 @@ def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
     key = lambda st: (bool(st.get("stale")), st["total"])  # noqa: E731
     res["full_baskets"] = sorted(full, key=key)
     res["baskets_to_check"] = sorted(unsure, key=key)
-    res["full_baskets_count"] = len(full)
+    res["full_baskets_count"] += len(full) - n_full
     for raw, (word, _) in redo.items():
         amb[raw]["picked"] = (f'products without "{word}"; stores with only that kind '
                               "are in baskets_to_check")
@@ -1194,14 +1196,16 @@ def _trim_basket(res: dict, max_stores) -> dict:
     return res
 
 
-def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30) -> dict:
+def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
+                    floors: list | None = None) -> dict:
     if not (city or chain or store_ids):
         raise ToolError("Give a city, chain or store_ids for the basket comparison.")
     if not items:
         raise ToolError("items is empty")
     if len(items) > 40:
         raise ToolError("At most 40 basket lines")
-    params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
+    params: dict = {"chain": chain, "city": city, "store_ids": store_ids,
+                    "floors": [int(f) for f in floors] if floors else []}
     lines, selects, t_idx, t_size, c_idx, c_cnt = [], [], [], [], [], []
     alias_conds: list[str] = []
     alias_names: list[str] = []
@@ -1492,6 +1496,9 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30) ->
                                      AND idx <> ALL(%(c_idx)s::int[])
                                      AND NOT coalesce(is_weighted, false)
                                      AND agorot < 0.75 * median0),
+                                    -- a line whose cheap end is another kind: a product
+                                    -- at a usual price first (regular paper, not cut)
+                                    (agorot < coalesce((%(floors)s::int[])[idx + 1], 0)),
                                     NOT (coalesce(is_weighted, false)
                                          AND target_size IS NULL AND w_share >= 0.5), fit,
                                     -- a known size before an unknown one (160 g before
