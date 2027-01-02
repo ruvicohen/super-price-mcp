@@ -31,3 +31,11 @@ def test_construct_singular():
     from pricemap.server.app import _construct_singular
     assert _construct_singular("תפוחי") == ["תפוח"]
     assert _construct_singular("טבעי") == []
+
+
+def test_size_word_either():
+    import re
+    from pricemap.server.app import _size_number
+    rx = _size_number([["חיתולים"], ["מידה"], ["4"]], 2)
+    assert re.search(rx, "טיטולים פרימיום שלב 4")
+    assert not re.search(rx, "בייביסיטר מידה +4")

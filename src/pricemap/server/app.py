@@ -582,13 +582,16 @@ BORROW_OK = "count(DISTINCT a.chain_id) >= 2"
 # A number after these words is the product's size or stage ("חיתולים מידה 5"):
 # it must follow the word, not be any number in the name ("מידה 1, 2-5 ק"ג").
 SIZE_NUMBER_WORDS = ("מידה", "שלב", "מס", "מספר")
+# diapers are sized "מידה 4" in some chains and "שלב 4" in others
+SIZE_WORD_SAME = {"מידה": "מידה|שלב", "שלב": "מידה|שלב"}
 
 
 def _size_number(group: list[list[str]], wi: int) -> str | None:
     """A regex for word wi when it is a number right after a size word."""
     alt = group[wi][0]
     if wi > 0 and alt.isdigit() and len(alt) <= 2 and group[wi - 1][0] in SIZE_NUMBER_WORDS:
-        return rf"({group[wi - 1][0]})[^0-9א-ת]{{0,3}}{alt}([^0-9+]|$)"
+        word = SIZE_WORD_SAME.get(group[wi - 1][0], group[wi - 1][0])
+        return rf"({word})[^0-9א-ת+]{{0,3}}{alt}([^0-9+]|$)"
     return None
 
 
@@ -609,6 +612,10 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
         for wi, alts in enumerate(group):
             parts = []
             sized = None if fuzzy else _size_number(group, wi)
+            if (not fuzzy and wi + 1 < len(group) and alts[0] in SIZE_WORD_SAME
+                    and _size_number(group, wi + 1)):
+                # "מידה" before its number: the number's regex checks the word
+                continue
             if sized:
                 key = f"{name}_{gi}_{wi}_s"
                 params[key] = sized
@@ -741,6 +748,8 @@ def _lift_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
     for gi, group in enumerate(groups):
         others = []
         for wi, word in enumerate(group[1:]):
+            if word[0] in SIZE_WORD_SAME and _size_number(group, wi + 2):
+                continue  # "מידה" is checked with its number ("שלב 4" too)
             forms = list(word) + [f for f in _number_forms(word[0]) if f not in word]
             key = f"{name}_{gi}_l{wi}"
             params[key] = (_size_number(group, wi + 1) or "(^|\\D)" + re.escape(word[0]) + "(\\D|$)"
@@ -1091,7 +1100,8 @@ def compare_basket(
 
     Still check item_name and size in `lines`; if a line picks the wrong
     thing, call again with more words, "-word", a size or a barcode. Lines in
-    `not_found` matched nothing in the area: search them with find_products.
+    `not_found` matched nothing in the area: search them with find_products
+    (`not_found_try` gives shorter words for long lines: every word must match).
     Shelf prices, without promotions."""
     if not (city or chain or store_ids):
         raise ToolError("Give a city, chain or store_ids for the basket comparison.")
@@ -1660,11 +1670,15 @@ def compare_basket(
         for i, l in found.items():
             if l.get("check") or l.get("other_size_than_line"):
                 continue
-            if i not in picks or l["price"] < picks[i]["price"]:
-                picks[i] = {"item": l["item"], "price": l["price"], "item_name": l["item_name"],
-                            "size": l.get("size"),
-                            "store": f'{st["chain_name"]} - {st["store_name"]}',
-                            "sub_chain": st.get("sub_chain")}
+            key = (bool(st.get("stale")), l["price"])  # fresh prices first
+            if i not in picks or key < picks[i][0]:
+                picks[i] = (key, {"item": l["item"], "price": l["price"],
+                                  "item_name": l["item_name"], "size": l.get("size"),
+                                  "store": f'{st["chain_name"]} - {st["store_name"]}',
+                                  "sub_chain": st.get("sub_chain"),
+                                  "price_date": l.get("price_date"),
+                                  **({"stale": True} if st.get("stale") else {})})
+    picks = {i: v for i, (_, v) in picks.items()}
     per_line = [picks.get(i) or per_line[i] for i in sorted(set(per_line) | set(picks))]
     not_found = [lines[i]["item"] for i in range(n) if i not in targets]
     if not stores:
@@ -1846,6 +1860,9 @@ def compare_basket(
                            for i in range(n)],
             "stores_with_matches": len(stores), "full_baskets_count": len(full), "hint": hint,
             "not_found": not_found,
+            **({"not_found_try": {l: " ".join(l.split()[:2]) for l in not_found
+                                  if len(l.split()) >= 3}}
+               if any(len(l.split()) >= 3 for l in not_found) else {}),
             "full_baskets": shown, "line_variants": variants,
             **({"ambiguous_lines": ambiguous} if ambiguous else {}),
             "baskets_to_check": unsure[:5],

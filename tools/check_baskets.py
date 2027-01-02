@@ -98,6 +98,7 @@ CASES = [
  (["תפוחי אדמה"], "ירושלים", [("no watermelon (chains reuse codes like 7290000000169)", lambda r, t: none_of(names(r, 0, 5), ["אבטיח"]))]),
  (["תפוח -אדמה"], "ירושלים", [("no orange (code 7290000000122)", lambda r, t: none_of(names(r, 0, 5), ["תפוז"]))]),
  (["פלפל"], "חיפה", [("no beet (code 7290000000183)", lambda r, t: none_of(names(r, 0, 5), ["סלק"]))]),
+ (["חיתולים מידה 4"], "באר שבע", [("'טיטולים שלב 4' is 'חיתולים מידה 4' (7290000201849)", lambda r, t: any(str(b["lines"][0]["item_code"]) == "7290000201849" for b in r["full_baskets"]))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
