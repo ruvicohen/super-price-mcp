@@ -95,6 +95,9 @@ CASES = [
  (["נייר מגבת 6 גלילים"], "אשקלון", [("'6 גלילים' is a pack count", lambda r, t: r["line_sizes"][0].get("pack_count") == 6)]),
  (["נייר טואלט 32 גלילים", "חיתולים מידה 4", "במבה 80 גרם"], "אשקלון", [("Rami Levy's cut-off names are matched by barcode", lambda r, t: any("רמי לוי" in b["chain_name"] for b in r["full_baskets"]))]),
  (["חיתולים מידה 5"], "ירושלים", [("size 5 is not size 1 (barcode 7290017088969)", lambda r, t: bool(r["full_baskets"]) and not any(str(b["lines"][0]["item_code"]) == "7290017088969" for b in r["full_baskets"]))]),
+ (["תפוחי אדמה"], "ירושלים", [("no watermelon (chains reuse codes like 7290000000169)", lambda r, t: none_of(names(r, 0, 5), ["אבטיח"]))]),
+ (["תפוח -אדמה"], "ירושלים", [("no orange (code 7290000000122)", lambda r, t: none_of(names(r, 0, 5), ["תפוז"]))]),
+ (["פלפל"], "חיפה", [("no beet (code 7290000000183)", lambda r, t: none_of(names(r, 0, 5), ["סלק"]))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),

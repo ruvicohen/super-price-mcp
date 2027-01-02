@@ -569,6 +569,12 @@ def _expand(query_text: str) -> list[list[list[str]]]:
     return out
 
 
+# Codes that chains give their own products (fresh produce: 7290000000169 is
+# potatoes in one chain and watermelon in another), not real barcodes: their
+# names, sizes and counts in other chains say nothing about this product.
+SHOP_CODES = "'^729(0000000|0000999)'"
+
+
 # A number after these words is the product's size or stage ("חיתולים מידה 5"):
 # it must follow the word, not be any number in the name ("מידה 1, 2-5 ק"ג").
 SIZE_NUMBER_WORDS = ("מידה", "שלב", "מס", "מספר")
@@ -753,7 +759,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     other = _match_sql(groups, ["q.item_name", "q.manufacturer"], params, "q", fuzzy=fuzzy,
                        code_col="q.item_code", excludes=excludes)
     match = (f"({own} OR p.item_code IN (SELECT q.item_code FROM products q "
-             f"WHERE length(q.item_code) >= 8 AND {other}))")
+             f"WHERE length(q.item_code) >= 8 AND q.item_code !~ {SHOP_CODES} AND {other}))")
     # A row found only through another chain's name ranks as a side match.
     # The fit is the median over the barcode's names in every chain (the
     # worse on a tie), as in compare_basket: "ביצים דק (נודלס)" is
@@ -762,7 +768,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     # The barcode's consensus over chains, once per barcode found (not once
     # per product or store row: that made a search take 40 s).
     consensus = f"""codes AS MATERIALIZED (SELECT DISTINCT item_code FROM hit
-                                   WHERE length(item_code) >= 8),
+                                   WHERE length(item_code) >= 8 AND item_code !~ {SHOP_CODES}),
         cf AS MATERIALIZED (
             SELECT k.item_code, k.fit, k.size FROM codes h CROSS JOIN LATERAL (
                 SELECT h.item_code, coalesce(percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC)
@@ -782,7 +788,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                 f"""WITH hit AS MATERIALIZED (
                         SELECT c.name AS chain_name, p.chain_id, p.item_code, p.item_name,
                                p.manufacturer, p.quantity, p.unit_qty, {MIN_PRICE} AS min_price,
-                               p.max_price, p.seen_on, p.stores_count
+                               p.max_price, p.seen_on, p.stores_count, p.is_weighted
                         FROM products p JOIN chains c USING (chain_id)
                         WHERE {CHAIN_FILTER} AND {match} AND NOT (p.chain_id = ANY(%(split_ids)s))
                           AND p.max_price > 0.1),
@@ -790,7 +796,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                     SELECT p.chain_name, p.item_code, p.item_name, p.manufacturer,
                            p.quantity, p.unit_qty, pp.psize AS size, p.min_price, p.max_price,
                            p.seen_on AS price_date,
-                           round(p.min_price * 1000 / NULLIF({_pack_size_sql("p.item_name", "pp.psize")}, 0), 2)
+                           round(p.min_price * 1000 / NULLIF({_pack_size_sql("p.item_name", "pp.psize", fields=FIELD_SIZE, weighted="coalesce(p.is_weighted, false)")}, 0), 2)
                                AS price_per_liter_or_kg,
                            p.stores_count AS stores, pp.prank AS fit,
                            CASE WHEN {stale} THEN true END AS stale
@@ -807,7 +813,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                     SELECT {CHAIN_NAME} AS chain_name, p.chain_id, p.item_code,
                            min(p.item_name) AS item_name, min(p.manufacturer) AS manufacturer,
                            min(p.quantity) AS quantity, min(p.unit_qty) AS unit_qty,
-                           min(x.agorot) AS lo, max(x.agorot) AS hi, max(p.seen_on) AS seen_on,
+                           bool_or(p.is_weighted) AS is_weighted, min(x.agorot) AS lo, max(x.agorot) AS hi, max(p.seen_on) AS seen_on,
                            bool_or({stale}) AS stale, count(*) AS stores,
                            (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
                                AS cheapest_store,
@@ -820,7 +826,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                 SELECT p.chain_name, p.item_code, p.item_name, p.manufacturer, p.quantity,
                        p.unit_qty, pp.psize AS size,
                        p.lo / 100.0 AS min_price, p.hi / 100.0 AS max_price,
-                       round(p.lo * 10.0 / NULLIF({_pack_size_sql("p.item_name", "pp.psize")}, 0), 2)
+                       round(p.lo * 10.0 / NULLIF({_pack_size_sql("p.item_name", "pp.psize", fields=FIELD_SIZE, weighted="coalesce(p.is_weighted, false)")}, 0), 2)
                            AS price_per_liter_or_kg,
                        p.seen_on AS price_date, p.stores, p.cheapest_store, p.sub_chains,
                        pp.prank AS fit, CASE WHEN p.stale THEN true END AS stale
@@ -984,6 +990,8 @@ SIZE_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(מיליליטר|ליטרים|ליטר|קילוגרם|קילו|גרם|מ\"ל|מ'ל|מל|ק\"ג|ק'ג|קג|גר|ל'|ג'|ל|ג)(?![א-ת])")
 SIZE_THOUSANDS = {"ליטר", "ליטרים", "ל", "ל'", "קילוגרם", "קילו", 'ק"ג', "ק'ג", "קג"}
 SIZE_SQL = "item_size(p.item_name, p.quantity, p.unit_qty)"
+# the size from the chain's quantity fields alone
+FIELD_SIZE = "item_size('', p.quantity, p.unit_qty)"
 
 
 def _line_size(text: str) -> tuple[str, float | None]:
@@ -995,14 +1003,21 @@ def _line_size(text: str) -> tuple[str, float | None]:
     return (text[:m.start()] + " " + text[m.end():]).strip(), size
 
 
-def _pack_size_sql(name: str, size: str, cnt: str = "NULL::int") -> str:
+def _pack_size_sql(name: str, size: str, cnt: str = "NULL::int", fields: str = "NULL::numeric",
+                   weighted: str = "false") -> str:
     """The whole pack's size for price per liter/kg: "4*140" with size 140
     is 560 g; a size already of the whole pack (560) stays; "100*10ג" (10 of
     100 g) with the count (10) read as its size is 1000 g."""
     # a count word ("רביעיית ... 140 גרם") with a one-unit size under 400 g/ml
     words = (f"CASE WHEN {name} ~ 'רביעי' THEN 4 WHEN {name} ~ 'שלישי' THEN 3 "
              f"WHEN {name} ~ 'שישי' THEN 6 END")
-    return (f"(SELECT CASE WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u AND 1.1 * u "
+    return (f"(SELECT CASE "
+            # sold by weight: the price is already per kg ("(6.5 ק\"ג)" is the wheel)
+            f"WHEN {weighted} THEN 1000 "
+            # the chain's size fields and the name disagree ("12X250 ג", 500 g)
+            f"WHEN {fields} > 0 AND {size} > 0 AND {fields} NOT BETWEEN 0.9 * {size} AND 1.1 * {size} "
+            f"AND (m IS NULL OR {fields} NOT BETWEEN 0.9 * u * k AND 1.1 * u * k) THEN NULL "
+            f"WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u AND 1.1 * u "
             f"THEN {size} * k "
             f"WHEN m IS NOT NULL AND u >= 10 AND {size} = k THEN u * k "
             # the whole pack ("4*140" at 560) stays; another size than the
@@ -1159,13 +1174,13 @@ def compare_basket(
                       AND p.item_code IN (SELECT item_code FROM alias WHERE hit[{ai}] OR nhit[{ai}])
                       AND ((p.chain_id, p.item_code) IN
                               (SELECT chain_id, item_code FROM alias WHERE hit[{ai}])
-                           OR length(p.item_code) >= 8 AND p.item_code IN
+                           OR length(p.item_code) >= 8 AND p.item_code !~ {SHOP_CODES} AND p.item_code IN
                               (SELECT item_code FROM alias WHERE nhit[{ai}]))),
                 cf{i} AS MATERIALIZED (
                     SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift, z.mname
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
-                          WHERE length(item_code) >= 8
+                          WHERE length(item_code) >= 8 AND item_code !~ {SHOP_CODES}
                             AND (own < 2 OR NOT own_hit OR item_code = %(bc{i})s)) c
                     CROSS JOIN LATERAL (
                         SELECT coalesce(percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC)
