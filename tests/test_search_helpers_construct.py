@@ -24,3 +24,9 @@ def test_size_number_follows_its_word():
     assert not re.search(rx, 'חיתולים מידה 1 , 2-5 ק"ג')
     assert not re.search(rx, "מידה 50")
     assert _size_number([["במבה"], ["80"]], 1) is None
+
+
+def test_construct_singular():
+    from pricemap.server.app import _construct_singular
+    assert _construct_singular("תפוחי") == ["תפוח"]
+    assert _construct_singular("טבעי") == []

@@ -536,6 +536,15 @@ def _construct_form(w: str) -> list[str]:
     return []
 
 
+def _construct_singular(w: str) -> list[str]:
+    """A plural before another word names the single item too: "תפוחי אדמה"
+    is also sold as "תפוח אדמה". Only for the form ending in י (4+ letters
+    before it) that another word follows."""
+    if re.fullmatch(r"[א-ת]{4,}י", w):
+        return [w[:-1]]
+    return []
+
+
 def _expand(query_text: str) -> list[list[list[str]]]:
     """Search groups. "|" separates alternatives (a row may match any group);
     in a group every word must match, and a word matches itself, itself
@@ -547,11 +556,13 @@ def _expand(query_text: str) -> list[list[list[str]]]:
     out = []
     for part in parts:
         words = []
-        for w in part:
+        for wn, w in enumerate(part):
             alts = [w] + ([stripped[w]] if stripped[w] != w else [])
             for key in {w.lower(), stripped[w].lower()}:
                 alts += [a for a in aliases.get(key, []) if a.lower() not in map(str.lower, alts)]
             alts += [f for f in _number_forms(w) + _construct_form(w) if f not in alts]
+            if wn < len(part) - 1 and (len(part) < 2 or not part[wn + 1].isdigit()):
+                alts += [f for f in _construct_singular(w) if f not in alts]
             words.append(alts)
         if words and words not in out:
             out.append(words)
@@ -1116,6 +1127,9 @@ def compare_basket(
         for g in groups:
             words = [w[0] for w in g]
             exact.append(" ".join(words))
+            # "תפוח אדמה" for the line "תפוחי אדמה"
+            exact += [" ".join([f] + words[1:]) for f in _construct_singular(words[0])
+                      if len(words) > 1]
             exact += [" ".join(words[:-1] + [f]) for f in _number_forms(words[-1])]
         params[f"x{i}"] = exact
         params[f"bc{i}"] = text.strip() if text.strip().isdigit() else None
