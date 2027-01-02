@@ -552,7 +552,22 @@ def _expand(query_text: str) -> list[list[list[str]]]:
     Returns groups -> words -> alternatives (the word as typed first)."""
     parts = [part.replace('"', " ").replace("'", " ").split() for part in query_text.split("|")]
     stripped = {w: _search_terms(w)[0] for part in parts for w in part}
-    aliases = _aliases(list(stripped) + list(stripped.values()))
+    phrases = [" ".join(part).lower() for part in parts if 2 <= len(part) <= 3]
+    aliases = _aliases(list(stripped) + list(stripped.values()) + phrases)
+    # a saved other name of the whole phrase ("נייר אלומיניום" = "רדיד
+    # אלומיניום") is one more alternative
+    more = []
+    for part in list(parts):
+        for a in aliases.get(" ".join(part).lower(), []) if 2 <= len(part) <= 3 else []:
+            alt = a.replace('"', " ").replace("'", " ").split()
+            if alt and alt not in parts:
+                parts.append(alt)
+                for w in alt:
+                    if w not in stripped:
+                        stripped[w] = _search_terms(w)[0]
+                        more.append(w)
+    if more:
+        aliases.update(_aliases(more + [stripped[w] for w in more]))
     out = []
     for part in parts:
         words = []
@@ -955,16 +970,20 @@ def add_alias(word: str, alias: str) -> dict:
     add_alias("אקסל", "XL") a search for "אקסל" also finds names with "XL".
     Use it when you found a product under a name the search missed (a brand
     in English, a spelling variant, an abbreviation the chain uses). `word` is
-    one word; `alias` is the text that appears in product names. Works both
-    ways when the alias is one word too."""
-    word = word.strip().lower()
-    alias = alias.strip()
-    if not word or not alias or " " in word or len(word) > 40 or len(alias) > 60:
-        raise ToolError("word must be one word and alias a short text")
+    one word, or a phrase of up to 3 words that is another name of a whole
+    phrase ("נייר אלומיניום" = "רדיד אלומיניום": a search or basket line of
+    exactly that phrase also finds the other); `alias` is the text that
+    appears in product names. Works both ways when the alias is one word, or
+    when both are phrases."""
+    word = " ".join(word.strip().lower().split())
+    alias = " ".join(alias.strip().split())
+    if (not word or not alias or len(word.split()) > 3 or len(word) > 40 or len(alias) > 60
+            or (" " in word and len(alias.split()) > 3)):
+        raise ToolError("word must be one word (or a phrase of up to 3 words) and alias a short text")
     if word == alias.lower():
         raise ToolError("word and alias are the same")
     pairs = [(word, alias)]
-    if " " not in alias:
+    if " " not in alias or " " in word:
         pairs.append((alias.lower(), word))
     for term, other in pairs:
         query("""INSERT INTO search_aliases (term, alias, added_by)

@@ -48,3 +48,12 @@ def test_size_plus_after_space():
     assert not re.search(rx, "טיטולים פרימיום שלב 4 + 34 יח'")
     assert not re.search(rx, "34 טיטולים פרימיום שלב4+")
     assert re.search(rx, "חיתולים פרימיום שלב 4, 40 יחידות")
+
+
+def test_phrase_alias_adds_alternative(monkeypatch):
+    from pricemap.server import app
+    saved = {"נייר אלומיניום": ["רדיד אלומיניום"]}
+    monkeypatch.setattr(app, "_aliases", lambda ws: {k: v for k, v in saved.items() if k in [w.lower() for w in ws]})
+    groups = app._expand("נייר אלומיניום")
+    assert len(groups) == 2
+    assert groups[1][0][0] == "רדיד"
