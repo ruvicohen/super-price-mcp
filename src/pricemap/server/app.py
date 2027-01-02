@@ -1127,12 +1127,39 @@ def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
             redo[raw] = (word, float(d["usual price of the line's products"]))
     if not redo:
         return _trim_basket(res, max_stores)
+    med = lambda v: sorted(v)[len(v) // 2] if v else None  # noqa: E731
     alt = {}
-    for raw, (word, usual) in redo.items():
-        r2 = _compare_basket([f"{raw} -{word}"], city, chain, store_ids, 10 ** 6, cap=10 ** 6,
-                             floors=[round(usual * 50)])
-        for st in r2["full_baskets"] + r2["baskets_to_check"]:
-            alt[(raw, st["chain_id"], st["store_id"])] = st["lines"][0]
+    for raw, (word, usual) in list(redo.items()):
+        words = [word]
+        old = med([l["price"] for st in res["full_baskets"] + res["baskets_to_check"]
+                   for l in st["lines"] if l["item"] == raw])
+        picks = None
+        # a second cheap kind may show once the first is left out
+        # ("חתוך" and "לח" for "נייר טואלט")
+        for _ in range(2):
+            r2 = _compare_basket([raw + "".join(f" -{w}" for w in words)], city, chain,
+                                 store_ids, 10 ** 6, cap=10 ** 6, floors=[round(usual * 50)])
+            got = {(st["chain_id"], st["store_id"]): st["lines"][0]
+                   for st in r2["full_baskets"] + r2["baskets_to_check"]}
+            new = med([l["price"] for l in got.values()])
+            # keep the swap only when the picks land nearer the usual price:
+            # otherwise the left-out word was the line's own kind (apples)
+            if new is None or old is None or abs(new - usual) >= abs(old - usual):
+                break
+            picks, old, used = got, new, list(words)
+            d2 = (r2.get("ambiguous_lines") or {}).get(r2["lines"][0]) or {}
+            w2 = next((k for k in d2 if k not in _KIND_META), "")
+            if not w2 or w2 in raw or w2 in words or "usual price of the line's products" not in d2:
+                break
+            words = words + [w2]
+        if picks is None:
+            del redo[raw]
+            continue
+        redo[raw] = ('", "'.join(used), usual)
+        for key, l in picks.items():
+            alt[(raw,) + key] = l
+    if not redo:
+        return _trim_basket(res, max_stores)
     full, unsure = [], []
     n_full = len(res["full_baskets"])
     for st in res["full_baskets"] + res["baskets_to_check"]:
@@ -1182,11 +1209,20 @@ def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
                           "size": b.get("size"), "price_date": b.get("price_date"),
                           "store": f'{st["chain_name"]} - {st["store_name"]}',
                           "sub_chain": st.get("sub_chain")})
+    hint = res["hint"]
+    if hint.startswith("WARNING: the first basket"):
+        # rebuilt below for the lines that were not swapped
+        hint = hint[hint.index('"נייר טואלט -לח"). ') + len('"נייר טואלט -לח"). '):]
+    first = [f'"{l["item"]}" got "{l["item_name"]}"' for l in
+             (res["full_baskets"][0]["lines"] if res["full_baskets"] else [])
+             if l.get("ambiguous") and l["item"] not in redo and l.get("item_name")]
+    if first:
+        hint = ("WARNING: the first basket may not be what the user meant: " + "; ".join(first)
+                + " (see ambiguous_lines). Ask the user, or call again with a second word or "
+                "\"-word\". " + hint)
     res["hint"] = (f"Lines {', '.join(redo)}: the cheapest products were another kind "
                    f"({', '.join(w for w, _ in redo.values())}); stores got the product "
-                   "without it (see ambiguous_lines). "
-                   + res["hint"].replace("WARNING: the first basket may not be what the user "
-                                         "meant", "Note"))
+                   "without it (see ambiguous_lines). " + hint)
     return _trim_basket(res, max_stores)
 
 
@@ -1909,6 +1945,9 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
                 # ("עגבניות מגי") cannot quietly win a basket
                 if m1 and m2 and m2 / m1 >= 1.5:
                     ambiguous[lines[i]["item"]] = {w1: c1, "other words": len(rest)}
+                    if line_med_ils.get(i) and i in unsized_set:
+                        ambiguous[lines[i]["item"]]["usual price of the line's products"] = \
+                            line_med_ils[i]
             # most stores picked one kind ("נייר טואלט לח") that costs under
             # half of what the line's products usually cost: a cheap other
             # kind, not the usual product (no size compared on this line)

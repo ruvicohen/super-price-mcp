@@ -102,7 +102,11 @@ CASES = [
  (["פיתות 10 יח"], "ירושלים", [("a cheaper 10-pack of unknown size is not dropped (7296073415862, was 8.50)", lambda r, t: any(str(b["lines"][0]["item_code"]) == "7296073415862" for b in r["full_baskets"]))]),
  (["ביצים"], "באר שבע", [("no chocolate eggs", lambda r, t: none_of(names(r, 0, 30), ["שוקולד", "קינדר", "הפתעה"]))]),
     (["ביצים"], "בני ברק", [("no chocolate eggs", lambda r, t: none_of(names(r, 0, 30), ["שוקולד", "קינדר", "הפתעה"]))]),
-    (["נייר טואלט"], "פתח תקווה", [("dry paper first, or the line is ambiguous", lambda r, t: amb(r, "נייר טואלט") or none_of(names(r, 0, 3), ["לח", "וואנס", "מגבונ"]))]),
+    (["נייר טואלט"], "פתח תקווה", [("dry paper first", lambda r, t: none_of(names(r, 0, 5), ["לח", "וואנס", "מגבונ"]))]),
+    (["נייר טואלט"], "באר שבע", [("dry paper first", lambda r, t: none_of(names(r, 0, 5), ["לח", "וואנס", "מגבונ"]))]),
+    (["נייר טואלט"], "ירושלים", [("dry paper first", lambda r, t: none_of(names(r, 0, 5), ["לח", "וואנס", "מגבונ"]))]),
+    (["תפוח"], "חיפה", [("apple, no puree or yogurt", lambda r, t: none_of(names(r, 0, 5), ["פרינוק", "יוגור", "עוג", "פאוץ"]))]),
+    (["תפוח"], "תל אביב", [("apples are not removed in favour of potatoes", lambda r, t: "picked" not in (r.get("ambiguous_lines") or {}).get("תפוח", {}) or none_of(names(r, 0, 5), ["אדמה", "תפו"]))]),
     (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
