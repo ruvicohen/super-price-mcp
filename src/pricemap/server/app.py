@@ -1130,32 +1130,36 @@ def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
     med = lambda v: sorted(v)[len(v) // 2] if v else None  # noqa: E731
     alt = {}
     for raw, (word, usual) in list(redo.items()):
-        words = [word]
-        old = med([l["price"] for st in res["full_baskets"] + res["baskets_to_check"]
-                   for l in st["lines"] if l["item"] == raw])
-        picks = None
-        # a second cheap kind may show once the first is left out
-        # ("חתוך" and "לח" for "נייר טואלט")
-        for _ in range(2):
-            r2 = _compare_basket([raw + "".join(f" -{w}" for w in words)], city, chain,
-                                 store_ids, 10 ** 6, cap=10 ** 6, floors=[round(usual * 50)])
-            got = {(st["chain_id"], st["store_id"]): st["lines"][0]
-                   for st in r2["full_baskets"] + r2["baskets_to_check"]}
-            new = med([l["price"] for l in got.values()])
-            # keep the swap only when the picks land nearer the usual price:
-            # otherwise the left-out word was the line's own kind (apples)
-            if new is None or old is None or abs(new - usual) >= abs(old - usual):
-                break
-            picks, old, used = got, new, list(words)
-            d2 = (r2.get("ambiguous_lines") or {}).get(r2["lines"][0]) or {}
-            w2 = next((k for k in d2 if k not in _KIND_META), "")
-            if not w2 or w2 in raw or w2 in words or "usual price of the line's products" not in d2:
-                break
-            words = words + [w2]
-        if picks is None:
+        mine = sorted((l["price"], l.get("item_name") or "")
+                      for st in res["full_baskets"] + res["baskets_to_check"]
+                      for l in st["lines"] if l["item"] == raw)
+        old = med([p for p, _ in mine])
+        # every cheap kind at the cheap end at once ("חתוך" and "לח" for
+        # "נייר טואלט" in Jerusalem)
+        cheap = mine[:min(30, max(10, len(mine) // 2))]
+        groups: dict = {}
+        for p, nm in cheap:
+            groups.setdefault(_next_word(raw, nm), []).append(p)
+        words = [word] + [w for w, v in groups.items()
+                          if w and w != word and w not in raw and len(v) >= 3
+                          and med(v) * 1.4 <= usual]
+        r2 = _compare_basket([raw + "".join(f" -{w}" for w in words)], city, chain,
+                             store_ids, 10 ** 6, cap=10 ** 6, floors=[round(usual * 50)])
+        picks = {(st["chain_id"], st["store_id"]): st["lines"][0]
+                 for st in r2["full_baskets"] + r2["baskets_to_check"]}
+        new = med([l["price"] for l in picks.values()])
+        first = raw.split()[0][:3]
+        starts = [bool(re.match(r"[^א-ת]*" + re.escape(first), l.get("item_name") or ""))
+                  for l in picks.values()]
+        # keep the swap only when the picks clearly move up to the usual price
+        # (wet 7.90 -> dry 21.90), and the products are still named by the
+        # line: two kinds at near prices (apples, potatoes) or a puree named
+        # "פרינוק ... תפוח" mean the left-out word was a meaning of the line
+        if (new is None or old is None or new < 1.5 * old or abs(new - usual) >= abs(old - usual)
+                or sum(starts) * 2 < len(starts)):
             del redo[raw]
             continue
-        redo[raw] = ('", "'.join(used), usual)
+        redo[raw] = ('", "'.join(words), usual)
         for key, l in picks.items():
             alt[(raw,) + key] = l
     if not redo:
