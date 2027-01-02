@@ -1050,6 +1050,7 @@ def compare_basket(
             exact.append(" ".join(words))
             exact += [" ".join(words[:-1] + [f]) for f in _number_forms(words[-1])]
         params[f"x{i}"] = exact
+        params[f"bc{i}"] = text.strip() if text.strip().isdigit() else None
         # The same barcode in every chain: one chain's name can mislead
         # ("ביצים דק 200 גר' (נודלס)" is "אטריות ביצים" elsewhere), so the fit
         # is the median over the chains' names (the worse one on a tie), and the
@@ -1067,7 +1068,7 @@ def compare_basket(
                     SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
-                          WHERE length(item_code) >= 8 AND own < 2) c
+                          WHERE length(item_code) >= 8 AND (own < 2 OR item_code = %(bc{i})s)) c
                     CROSS JOIN LATERAL (
                         SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
                                -- the size most chains give it (-1 = none): one chain's
@@ -1390,12 +1391,17 @@ def compare_basket(
         rank_total = sum(
             l["line_total"] * (float(sizes_t[l["item"]]) / float(l["size"])
                                if l.get("other_size_than_line") and l.get("size")
-                               and sizes_t.get(l["item"]) else 1)
+                               and sizes_t.get(l["item"])
+                               # only a near size: 640 g may be the whole 4-pack
+                               # of a 160 g line
+                               and 0.75 <= float(l["size"]) / float(sizes_t[l["item"]]) <= 1.3
+                               and l["item"] not in count_lines else 1)
             for l in st["lines"])
         day = str(st.get("prices_date") or "")[:10].replace("-", "")
         # stores with old prices after the fresh ones
         return (bool(st.get("stale")), round(rank_total, 2), other, -int(day) if day.isdigit() else 0)
     sizes_t = {lines[i]["item"]: targets[i] for i in range(n) if targets.get(i)}
+    count_lines = {lines[i]["item"] for i in target_counts}
     full.sort(key=order)
     unsure.sort(key=order)
     for st in full + unsure + partial:
