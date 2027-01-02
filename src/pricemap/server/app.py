@@ -1266,7 +1266,8 @@ def compare_basket(
             u = _named_unit(r)
             if u:
                 return u
-            size, cnt = r["size"], r["cnt"]
+            # a pack let in by its bare number ("פיתות ... 10 *") has the line's count
+            size, cnt = r["size"], r["cnt"] or r["target_count"]
             if not size:
                 return None
             size = float(size)
@@ -1336,7 +1337,8 @@ def compare_basket(
             # "4*160 גרם": the size is one unit's, the price the pack's
             # (a size already near count x the line's smallest unit is the whole pack)
             "price_per_liter_or_kg": _per_unit(
-                r["agorot"], float(r["size"]) * r["cnt"] if r.get("unit_size") and r["cnt"]
+                r["agorot"], float(r["size"]) * (r["cnt"] or r["target_count"])
+                if r.get("unit_size") and (r["cnt"] or r["target_count"])
                 else float(r["size"]) * r["cnt"]
                 if r["size"] and r["cnt"] and r["cnt"] > 1
                 and float(r["size"]) < 0.75 * r["cnt"] * unit_min.get(r["idx"], float(r["size"]))
