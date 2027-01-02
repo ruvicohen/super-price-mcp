@@ -1332,6 +1332,8 @@ def compare_basket(
                        THEN mode() WITHIN GROUP (ORDER BY f.size)
                                 FILTER (WHERE f.fit = f.best AND NOT f.wt)
                        END) AS size,
+                       percentile_disc(0.5) WITHIN GROUP (ORDER BY f.agorot)
+                           FILTER (WHERE f.fit = f.best) AS median0,
                        mode() WITHIN GROUP (ORDER BY f.vol)
                            FILTER (WHERE f.fit = f.best AND NOT f.wt AND f.vol IS NOT NULL) AS vol
                 FROM fitting f LEFT JOIN given g USING (idx) GROUP BY f.idx),
@@ -1352,7 +1354,7 @@ def compare_basket(
                    AND idx <> ALL(%(c_idx)s::int[])
                  ORDER BY idx, k DESC)),
             sized AS (
-                SELECT f.*, t.size AS target_size, tc.cnt AS target_count,
+                SELECT f.*, t.size AS target_size, tc.cnt AS target_count, t.median0,
                        -- a count written in the line ("טונה 4 יח"): that count only,
                        -- and no size unless the line gives one too
                        CASE WHEN f.idx = ANY(%(c_idx)s::int[]) AND NOT f.wt
@@ -1379,27 +1381,18 @@ def compare_basket(
                             WHEN f.size BETWEEN t.size * 0.75 AND t.size * 1.3 THEN 0
                             ELSE 2 END AS size_class
                 FROM fitting f JOIN target t USING (idx) LEFT JOIN tcnt tc USING (idx)),
-            line_med AS MATERIALIZED (
-                -- the line's median over ALL matching products in the area's
-                -- stores, not only each store's cheapest: a cheap kind picked
-                -- everywhere (wet toilet paper) cannot pull it down
-                SELECT idx, percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) AS line_median,
-                       percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) FILTER (WHERE exact)
-                           AS plain_median
-                FROM fitting WHERE fit = best GROUP BY idx),
             best AS (
-                SELECT DISTINCT ON (idx, chain_id, store_id) sz.*
+                SELECT DISTINCT ON (idx, chain_id, store_id) *
                 -- a product of the right size beats one whose size is unknown
                 -- a line with no size that many stores sell by weight (fresh
                 -- "פלפל"): a product sold by weight beats a jar
-                FROM sized sz JOIN line_med lm0 USING (idx)
-                ORDER BY idx, chain_id, store_id, size_class, NOT exact,
+                FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
                                     -- a cheap pick of unknown size on a line of a common
                                     -- size would go to check: another product first
                                     (size IS NULL AND target_size IS NOT NULL
                                      AND idx <> ALL(%(c_idx)s::int[])
                                      AND NOT coalesce(is_weighted, false)
-                                     AND agorot < 0.75 * lm0.line_median),
+                                     AND agorot < 0.75 * median0),
                                     NOT (coalesce(is_weighted, false)
                                          AND target_size IS NULL AND w_share >= 0.5), fit,
                                     -- a known size before an unknown one (160 g before
@@ -1423,6 +1416,14 @@ def compare_basket(
                                                AND idx <> ALL(%(c_idx)s::int[])
                                           THEN agorot * target_size / size ELSE agorot END),
                                     agorot, item_name)
+            , line_med AS (
+                -- the line's median over ALL matching products in the area's
+                -- stores, not only each store's cheapest: a cheap kind picked
+                -- everywhere (wet toilet paper) cannot pull it down
+                SELECT idx, percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) AS line_median,
+                       percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) FILTER (WHERE exact)
+                           AS plain_median
+                FROM fitting WHERE fit = best GROUP BY idx)
             SELECT b.*, lm.line_median, lm.plain_median, {CHAIN_NAME} AS chain_name, s.name AS store_name,
                    s.city, s.address, s.sub_chain
             FROM best b JOIN line_med lm USING (idx) JOIN chains c USING (chain_id)
