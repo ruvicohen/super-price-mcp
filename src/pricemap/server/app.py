@@ -1245,7 +1245,7 @@ def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
                 + " (see ambiguous_lines). Ask the user, or call again with a second word or "
                 "\"-word\". " + hint)
     res["hint"] = (f"Lines {', '.join(redo)}: the cheapest products were another kind "
-                   f"({', '.join(w for w, _ in redo.values())}); stores got the product "
+                   f"({', '.join(chr(34) + w + chr(34) for w, _ in redo.values())}); stores got the product "
                    "without it (see ambiguous_lines). " + hint)
     return _trim_basket(res, max_stores)
 
