@@ -1143,10 +1143,30 @@ def _basket_kinds(items, city, chain, store_ids, max_stores) -> dict:
         words = [word] + [w for w, v in groups.items()
                           if w and w != word and w not in raw and len(v) >= 3
                           and med(v) * 1.4 <= usual]
-        r2 = _compare_basket([raw + "".join(f" -{w}" for w in words)], city, chain,
-                             store_ids, 10 ** 6, cap=10 ** 6, floors=[round(usual * 50)])
-        picks = {(st["chain_id"], st["store_id"]): st["lines"][0]
-                 for st in r2["full_baskets"] + r2["baskets_to_check"]}
+        # products of a known weight or volume (apples, potatoes by the kilo)
+        # are compared by size; this is for lines sold by count (paper, eggs)
+        sized_old = [l.get("size") is not None
+                     for st in res["full_baskets"] + res["baskets_to_check"]
+                     for l in st["lines"] if l["item"] == raw]
+        if sum(sized_old) * 2 >= len(sized_old):
+            del redo[raw]
+            continue
+        for _ in range(2):
+            r2 = _compare_basket([raw + "".join(f" -{w}" for w in words)], city, chain,
+                                 store_ids, 10 ** 6, cap=10 ** 6, floors=[round(usual * 50)])
+            picks = {(st["chain_id"], st["store_id"]): st["lines"][0]
+                     for st in r2["full_baskets"] + r2["baskets_to_check"]}
+            # a second cheap kind once the first is left out ("לח" after "חתוך")
+            c2 = sorted((l["price"], l.get("item_name") or "") for l in picks.values())
+            c2 = c2[:min(30, max(10, len(c2) // 2))]
+            g2: dict = {}
+            for p, nm in c2:
+                g2.setdefault(_next_word(raw, nm), []).append(p)
+            more = [w for w, v in g2.items() if w and w not in raw and w not in words
+                    and len(v) >= 3 and len(v) * 3 >= len(c2) and med(v) * 1.4 <= usual]
+            if not more:
+                break
+            words = words + more
         new = med([l["price"] for l in picks.values()])
         first = raw.split()[0][:3]
         starts = [bool(re.match(r"[^א-ת]*" + re.escape(first), l.get("item_name") or ""))
