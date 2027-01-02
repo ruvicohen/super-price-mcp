@@ -558,6 +558,19 @@ def _expand(query_text: str) -> list[list[list[str]]]:
     return out
 
 
+# A number after these words is the product's size or stage ("חיתולים מידה 5"):
+# it must follow the word, not be any number in the name ("מידה 1, 2-5 ק"ג").
+SIZE_NUMBER_WORDS = ("מידה", "שלב", "מס", "מספר")
+
+
+def _size_number(group: list[list[str]], wi: int) -> str | None:
+    """A regex for word wi when it is a number right after a size word."""
+    alt = group[wi][0]
+    if wi > 0 and alt.isdigit() and len(alt) <= 2 and group[wi - 1][0] in SIZE_NUMBER_WORDS:
+        return rf"({group[wi - 1][0]})[^0-9א-ת]{{0,3}}{alt}(\D|$)"
+    return None
+
+
 def _like(text: str) -> str:
     return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
@@ -574,6 +587,12 @@ def _match_sql(groups: list[list[list[str]]], columns: list[str], params: dict,
         ands = []
         for wi, alts in enumerate(group):
             parts = []
+            sized = None if fuzzy else _size_number(group, wi)
+            if sized:
+                key = f"{name}_{gi}_{wi}_s"
+                params[key] = sized
+                ands.append("(" + " OR ".join(f"{col} ~* %({key})s" for col in columns) + ")")
+                continue
             for ai, alt in enumerate(alts[:1] if fuzzy else alts):
                 key = f"{name}_{gi}_{wi}_{ai}"
                 if code_col and alt.isdigit() and len(alt) >= 7:
@@ -703,7 +722,8 @@ def _lift_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
         for wi, word in enumerate(group[1:]):
             forms = list(word) + [f for f in _number_forms(word[0]) if f not in word]
             key = f"{name}_{gi}_l{wi}"
-            params[key] = ("(^|\\D)" + re.escape(word[0]) + "(\\D|$)" if word[0].isdigit()
+            params[key] = (_size_number(group, wi + 1) or "(^|\\D)" + re.escape(word[0]) + "(\\D|$)"
+                           if word[0].isdigit()
                            # a number may touch a word ("ארוזות12 יח")
                            else "(^|[^א-תA-Za-z])(" + "|".join(re.escape(f) for f in forms) + ")")
             others.append(f"{column} ~* %({key})s")
@@ -763,7 +783,8 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                            CASE WHEN {stale} THEN true END AS stale
                     FROM hit p LEFT JOIN cf USING (item_code)
                     CROSS JOIN LATERAL (SELECT {size} AS psize, {rank} AS prank) pp
-                    ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.min_price,
+                    -- fresh prices first, as in compare_basket
+                    ORDER BY fit, {stale}, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.min_price,
                              p.item_name LIMIT %(limit)s""",
                 params,
             )
@@ -792,7 +813,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                        pp.prank AS fit, CASE WHEN p.stale THEN true END AS stale
                 FROM hit p LEFT JOIN cf USING (item_code)
                 CROSS JOIN LATERAL (SELECT {size} AS psize, {rank} AS prank) pp
-                ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.lo,
+                ORDER BY fit, p.stale, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.lo,
                          p.item_name LIMIT %(limit)s""",
             params | {"only_split": only_split},
         )
@@ -803,7 +824,8 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     # No area: one row per chain from the packed prices, except for chains
     # with sub-chains shown apart (Shufersal), whose rows come per sub-chain.
     rows = by_chain() + (by_store(only_split=True) if params["split_ids"] else [])
-    rows.sort(key=lambda r: (r["fit"], r["price_per_liter_or_kg"] is None if by_size else 0,
+    rows.sort(key=lambda r: (r["fit"], bool(r["stale"]),
+                             r["price_per_liter_or_kg"] is None if by_size else 0,
                              (r["price_per_liter_or_kg"] or 0) if by_size else 0,
                              r["min_price"], r["item_name"] or ""))
     return rows[:limit]
@@ -970,13 +992,20 @@ def _pack_size_sql(name: str, size: str, cnt: str = "NULL::int") -> str:
     return (f"(SELECT CASE WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u AND 1.1 * u "
             f"THEN {size} * k "
             f"WHEN m IS NOT NULL AND u >= 10 AND {size} = k THEN u * k "
+            # the whole pack ("4*140" at 560) stays; another size than the
+            # name's ("12X250" at 500 g) is a wrong field: no price per kg
+            f"WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u * k AND 1.1 * u * k THEN {size} "
+            f"WHEN m IS NOT NULL THEN NULL "
+            # kilos or litres in the name ("(6.5 ק\"ג)") other than the size: the same
+            f"WHEN w IS NOT NULL AND {size} NOT BETWEEN 0.9 * w AND 1.1 * w THEN NULL "
             # a pack with a count ("שלישיית", "6 יח", or a count in other chains'
             # names) but no "N*S": its size may be one unit or the whole pack,
             # so no price per kg rather than one several times off
             f"WHEN m IS NULL AND ({words} IS NOT NULL OR {cnt} > 1 "
             f"OR {name} ~ '(?<![0-9.])([2-9]|1[0-9]|2[0-9]|30)\\s*(יח|יחידות)(?![א-ת])') THEN NULL "
             f"ELSE {size} END "
-            f"FROM (SELECT m, "
+            f"FROM (SELECT m, (regexp_match({name}, "
+            f"'(?<![0-9.])(\\d{{1,2}}(?:\\.\\d+)?)\\s*(ק\"ג|קג|קילו|ליטר)'))[1]::numeric * 1000 AS w, "
             # one unit: the larger number ("4*140", "100*10"); litres when small
             f"CASE WHEN m IS NOT NULL THEN CASE WHEN m[3] IS NOT NULL AND m[2]::numeric < 10 "
             f"THEN m[2]::numeric * 1000 ELSE greatest(m[1]::numeric, m[2]::numeric) END END AS u, "

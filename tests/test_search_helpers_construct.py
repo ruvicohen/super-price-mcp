@@ -13,3 +13,14 @@ def test_hand_checked_city_wins():
     from pricemap.ingest.run import fixed_city
     assert fixed_city("7290058140886", 64, "חיפה") == "אור עקיבא"
     assert fixed_city("7290058140886", 65, "חיפה") == "חיפה"
+
+
+def test_size_number_follows_its_word():
+    import re
+    from pricemap.server.app import _size_number
+    rx = _size_number([["חיתולים"], ["מידה"], ["5"]], 2)
+    assert re.search(rx, "חיתולי האגיס מידה 5")
+    assert re.search(rx, "פמפרס מידה5")
+    assert not re.search(rx, 'חיתולים מידה 1 , 2-5 ק"ג')
+    assert not re.search(rx, "מידה 50")
+    assert _size_number([["במבה"], ["80"]], 1) is None
