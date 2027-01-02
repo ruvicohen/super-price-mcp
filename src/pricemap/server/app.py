@@ -1157,6 +1157,15 @@ def compare_basket(
         own_size = ("CASE WHEN p.item_name ~* '(מידה|שלב)[^0-9א-ת]{0,3}[0-9]' THEN 1 ELSE"
                     if any(_size_number(g, wi) for g in groups for wi in range(len(g))) else "")
         own_size_end = " END" if own_size else ""
+        cons_forms = [(g[0][0], f) for g in groups if g and g[0] for f in _construct_form(g[0][0])]
+        if cons_forms:
+            full, form = cons_forms[0]
+            params[f"cf_full{i}"] = "(^|[^א-ת])" + re.escape(full)
+            # not named by the full word: by its form before a word, the singular,
+            # or another chain's name ("ביצת הפתעה")
+            cons_sql = f"(p.item_name !~ %(cf_full{i})s)"
+        else:
+            cons_sql = "false"
         alias_conds.append(other)  # all lines in one scan of products (alias)
         alias_names.append(other_name)
         ai = len(alias_conds)
@@ -1245,11 +1254,13 @@ def compare_basket(
                        {VOLUME_SQL} AS vol,
                        coalesce({COUNT_SQL}, cf.cnt) AS cnt, p.own AS own_fit,
                        cf.bmed,
-                       CASE WHEN NOT p.own_hit OR {lift_p} > 0 THEN cf.mname END AS matched_name
+                       CASE WHEN NOT p.own_hit OR {lift_p} > 0 THEN cf.mname END AS matched_name,
+                       -- not named by the line's plural ("ביצי דג", "ביצת הפתעה")
+                       {cons_sql} AS cons
                 FROM m{i} p LEFT JOIN cf{i} cf USING (item_code))
                 SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
                        p.unit_qty, x.store_id, x.agorot, p.price_date, p.exact, p.plain_eq,
-                       p.fit, p.size, p.fresh, p.vol, p.cnt, p.own_fit, p.bmed, p.matched_name
+                       p.fit, p.size, p.fresh, p.vol, p.cnt, p.own_fit, p.bmed, p.matched_name, p.cons
                 FROM mp{i} p
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
@@ -1353,6 +1364,10 @@ def compare_basket(
                                           AND f.item_name ~ ('(^|[^0-9.,%%/])' || tc.cnt || '([^0-9.,%%/]|$)'))
                                  THEN 2
                             WHEN f.idx = ANY(%(c_idx)s::int[]) AND f.idx <> ALL(%(t_idx)s::int[]) THEN 0
+                            -- "ביצים" (eggs come by count, not size): "ביצי דג 200 גר" (fish
+                            -- roe) or "ביצי הפתעה" by weight and no count is another product
+                            WHEN f.cons AND t.size IS NULL AND tc.cnt IS NOT NULL
+                                 AND f.cnt IS NULL AND f.size IS NOT NULL AND NOT f.wt THEN 2
                             WHEN t.size IS NULL
                                  AND tc.cnt IS NOT NULL AND f.cnt IS NOT NULL
                                  AND f.cnt <> tc.cnt AND NOT f.wt THEN 2
@@ -1363,12 +1378,27 @@ def compare_basket(
                             WHEN f.size BETWEEN t.size * 0.75 AND t.size * 1.3 THEN 0
                             ELSE 2 END AS size_class
                 FROM fitting f JOIN target t USING (idx) LEFT JOIN tcnt tc USING (idx)),
+            line_med AS (
+                -- the line's median over ALL matching products in the area's
+                -- stores, not only each store's cheapest: a cheap kind picked
+                -- everywhere (wet toilet paper) cannot pull it down
+                SELECT idx, percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) AS line_median,
+                       percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) FILTER (WHERE exact)
+                           AS plain_median
+                FROM fitting WHERE fit = best GROUP BY idx),
             best AS (
-                SELECT DISTINCT ON (idx, chain_id, store_id) *
+                SELECT DISTINCT ON (idx, chain_id, store_id) sz.*
                 -- a product of the right size beats one whose size is unknown
                 -- a line with no size that many stores sell by weight (fresh
                 -- "פלפל"): a product sold by weight beats a jar
-                FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
+                FROM sized sz JOIN line_med lm0 USING (idx)
+                ORDER BY idx, chain_id, store_id, size_class, NOT exact,
+                                    -- a cheap pick of unknown size on a line of a common
+                                    -- size would go to check: another product first
+                                    (size IS NULL AND target_size IS NOT NULL
+                                     AND idx <> ALL(%(c_idx)s::int[])
+                                     AND NOT coalesce(is_weighted, false)
+                                     AND agorot < 0.75 * lm0.line_median),
                                     NOT (coalesce(is_weighted, false)
                                          AND target_size IS NULL AND w_share >= 0.5), fit,
                                     -- a known size before an unknown one (160 g before
@@ -1392,14 +1422,6 @@ def compare_basket(
                                                AND idx <> ALL(%(c_idx)s::int[])
                                           THEN agorot * target_size / size ELSE agorot END),
                                     agorot, item_name)
-            , line_med AS (
-                -- the line's median over ALL matching products in the area's
-                -- stores, not only each store's cheapest: a cheap kind picked
-                -- everywhere (wet toilet paper) cannot pull it down
-                SELECT idx, percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) AS line_median,
-                       percentile_disc(0.5) WITHIN GROUP (ORDER BY agorot) FILTER (WHERE exact)
-                           AS plain_median
-                FROM fitting WHERE fit = best GROUP BY idx)
             SELECT b.*, lm.line_median, lm.plain_median, {CHAIN_NAME} AS chain_name, s.name AS store_name,
                    s.city, s.address, s.sub_chain
             FROM best b JOIN line_med lm USING (idx) JOIN chains c USING (chain_id)
