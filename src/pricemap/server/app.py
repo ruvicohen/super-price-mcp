@@ -1051,7 +1051,11 @@ def compare_basket(
                                CASE WHEN count(*) > 2 THEN barcode_size(c.item_code) END AS size,
                                -- the pack count most chains' names give ("נביעות" alone
                                -- is "מים 6*1.5" elsewhere)
-                               mode() WITHIN GROUP (ORDER BY {COUNT_SQL.replace("p.", "q.")}) AS cnt
+                               -- only when 2 or more names, and a third of them, give one
+                               CASE WHEN count({COUNT_SQL.replace("p.", "q.")}) >= 2
+                                     AND 3 * count({COUNT_SQL.replace("p.", "q.")}) >= count(*)
+                                    THEN mode() WITHIN GROUP (ORDER BY {COUNT_SQL.replace("p.", "q.")})
+                               END AS cnt
                         FROM products q WHERE q.item_code = c.item_code
                         HAVING count(*) > 1) z)
                 SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
@@ -1213,6 +1217,10 @@ def compare_basket(
             seen_l.setdefault(r["idx"], []).append(bool(r["exact"]))
     exact_share = {i: sum(v) / len(v) for i, v in seen_l.items()}
     other_size = {r["idx"] for r in rows if r["size_class"] == 2}
+    unit_min: dict = {}
+    for r in rows:
+        if r["size"] and r["cnt"]:
+            unit_min[r["idx"]] = min(unit_min.get(r["idx"], float(r["size"])), float(r["size"]))
     stores: dict = {}
     for r in rows:
         key = (r["chain_id"], r["store_id"])
@@ -1230,10 +1238,12 @@ def compare_basket(
             "line_total": round(q * r["agorot"] / 100, 2), "item_name": r["item_name"],
             "item_code": r["item_code"], "size": r["size"],
             # "4*160 גרם": the size is one unit's, the price the pack's
+            # (a size already near count x the line's smallest unit is the whole pack)
             "price_per_liter_or_kg": _per_unit(
                 r["agorot"], float(r["size"]) * r["cnt"]
-                if r["size"] and r["cnt"] and (r["target_count"]
-                                               or re.search(r"\d\s*[*xX]\s*\d", r["item_name"] or ""))
+                if r["size"] and r["cnt"] and r["cnt"] > 1
+                and float(r["size"]) < 0.75 * r["cnt"] * unit_min.get(r["idx"], float(r["size"]))
+                and (r["target_count"] or re.search(r"\d\s*[*xX]\s*\d", r["item_name"] or ""))
                 else r["size"]),
             **({"fresh_by_weight": True} if r["exact"] else {}),
             # within the -25%/+30% window but not the same size: say so

@@ -77,6 +77,9 @@ CASES = [
  (["בירה 6 יח"], "חיפה", [("6% alcohol is not a six-pack", lambda r, t: none_of(names(r, 0, 5), ["אחוז", "%6", "6%"]))]),
  (["יוגורט 3 יח"], "חיפה", [("3% fat is not a pack of 3", lambda r, t: not r["full_baskets"] or none_of(names(r, 0, 5), ["%3", "3%"]))]),
  (["בירה 12 יח"], "ירושלים", [("1/12 is one bottle, not a 12-pack", lambda r, t: not r["full_baskets"] or none_of(names(r, 0, 5), ["1/12"]))]),
+ (["מים 6 יח"], "כפר סבא", [("single Perrier 1 l is not a six-pack", lambda r, t: none_of(names(r, 0, 8), ["פרייה", "PERRIER"]))]),
+ (["ביצים 12 L"], "כפר סבא", [("regular L eggs before omega", lambda r, t: none_of(names(r, 0, 5), ["אומגה"]))]),
+ (["טונה 4 יח"], "כפר סבא", [("per-kg price counts the pack once (560 g is the whole pack)", lambda r, t: bool(r["full_baskets"]) and all((b["lines"][0].get("price_per_liter_or_kg") or 99) > 13 for b in r["full_baskets"][:10]))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
