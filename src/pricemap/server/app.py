@@ -584,7 +584,7 @@ def _size_number(group: list[list[str]], wi: int) -> str | None:
     """A regex for word wi when it is a number right after a size word."""
     alt = group[wi][0]
     if wi > 0 and alt.isdigit() and len(alt) <= 2 and group[wi - 1][0] in SIZE_NUMBER_WORDS:
-        return rf"({group[wi - 1][0]})[^0-9א-ת]{{0,3}}{alt}(\D|$)"
+        return rf"({group[wi - 1][0]})[^0-9א-ת]{{0,3}}{alt}([^0-9+]|$)"
     return None
 
 

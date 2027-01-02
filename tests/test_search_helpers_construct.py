@@ -23,6 +23,7 @@ def test_size_number_follows_its_word():
     assert re.search(rx, "פמפרס מידה5")
     assert not re.search(rx, 'חיתולים מידה 1 , 2-5 ק"ג')
     assert not re.search(rx, "מידה 50")
+    assert not re.search(rx, "מידה 5+")
     assert _size_number([["במבה"], ["80"]], 1) is None
 
 
