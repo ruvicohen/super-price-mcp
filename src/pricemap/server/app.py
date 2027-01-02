@@ -1243,8 +1243,11 @@ def compare_basket(
     # (only on lines that write the count; "ביצים" alone keeps its sizes)
     if set(c_idx) & cnt_idx:
         def _unit(r, smallest):
-            m = re.search(r"(\d{1,2})\s*[*xX]\s*(\d+(?:\.\d+)?)", r["item_name"] or "")
-            if m:
+            m = re.search(r"(\d{1,2})\s*[*xX]\s*(\d+(?:\.\d+)?)\s*(ליטר|ל(?![א-ת]))?",
+                          r["item_name"] or "")
+            # a small number is litres only when it says so ("6*1.5 ל");
+            # "4*1" is a cut-off "4*140"
+            if m and (float(m.group(2)) >= 10 or m.group(3)):
                 u = float(m.group(2))
                 return u * 1000 if u < 10 else u
             size, cnt = r["size"], r["cnt"]
@@ -1339,13 +1342,18 @@ def compare_basket(
             st["lines"][r["idx"]]["check_reason"] = (
                 f"price far below this product's usual price in other chains "
                 f"({float(r['bmed']):.2f}); maybe a chain's error")
+        elif (r.get("unit_size") and r["target_size"]
+              and not 0.75 <= float(r["unit_size"]) / float(r["target_size"]) <= 1.3):
+            st["lines"][r["idx"]]["check"] = True
+            st["lines"][r["idx"]]["check_reason"] = (
+                "one unit of this pack is another size than the line's")
         elif (r["idx"] in t_idx and r["size"] is None and not r["is_weighted"]):
             # the line gives a size; this product's size is unknown
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
                 "the line gives a size, and this product's size is unknown; read its item_name")
         elif r["fit"] > r["best"] and not (
-                r["idx"] in cnt_idx and r["cnt"] == r["target_count"] and r["own_fit"] <= r["best"]):
+                r["idx"] in cnt_idx and r["cnt"] == r["target_count"] and r["own_fit"] <= 1):
             # (on a pack-count line, a pack of the right count whose own name
             # starts with the line is the product, whatever other chains call it)
             # Other stores have a name that starts with the line ("ביצים
