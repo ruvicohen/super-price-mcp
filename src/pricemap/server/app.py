@@ -726,12 +726,9 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     # worse on a tie), as in compare_basket: "ביצים דק (נודלס)" is
     # "אטריות ביצים" elsewhere, so it is not ranked as eggs.
     rank_q = _rank_sql(groups, "q.item_name", params, "rq", lift=False)
-    qcount = COUNT_SQL.replace("p.", "q.")
     consensus = f"""LEFT JOIN LATERAL (
             SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
-                   CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size,
-                   CASE WHEN count({qcount}) >= 2 AND 3 * count({qcount}) >= count(*)
-                        THEN mode() WITHIN GROUP (ORDER BY {qcount}) END AS cnt
+                   CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size
             FROM products q WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
             HAVING count(*) > 1) cf ON true"""
     # The size most chains give the barcode (-1 = most give none): one chain's
@@ -745,7 +742,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                 f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
                            p.quantity, p.unit_qty, {size} AS size, {MIN_PRICE} AS min_price, p.max_price,
                            p.seen_on AS price_date,
-                           round({MIN_PRICE} * 1000 / NULLIF({_pack_size_sql("p.item_name", size, "cf.cnt")}, 0), 2)
+                           round({MIN_PRICE} * 1000 / NULLIF({_pack_size_sql("p.item_name", size)}, 0), 2)
                                AS price_per_liter_or_kg,
                            p.stores_count AS stores, {rank} AS fit,
                            CASE WHEN {stale} THEN true END AS stale
@@ -763,7 +760,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                        min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
                        min(p.unit_qty) AS unit_qty, min({size}) AS size,
                        min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
-                       round(min(x.agorot) * 10.0 / NULLIF(min({_pack_size_sql("p.item_name", size, "cf.cnt")}), 0), 2)
+                       round(min(x.agorot) * 10.0 / NULLIF(min({_pack_size_sql("p.item_name", size)}), 0), 2)
                            AS price_per_liter_or_kg,
                        max(p.seen_on) AS price_date,
                        count(*) AS stores,
