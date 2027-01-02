@@ -765,7 +765,9 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                                    WHERE length(item_code) >= 8),
         cf AS MATERIALIZED (
             SELECT k.item_code, k.fit, k.size FROM codes h CROSS JOIN LATERAL (
-                SELECT h.item_code, percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
+                SELECT h.item_code, coalesce(percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC)
+                                    FILTER (WHERE {rank_q} < 2),
+                                2) AS fit,
                        CASE WHEN count(*) > 2 THEN barcode_size(h.item_code) END AS size
                 FROM products q WHERE q.item_code = h.item_code
                 HAVING count(*) > 1) k)"""
@@ -1062,6 +1064,8 @@ def compare_basket(
     (`full_baskets`); a store whose line matched only that weaker way (while
     other stores match it fully) goes to `baskets_to_check` instead; stores missing lines are listed apart in
     `partial_baskets` with what is missing, and never ranked against full ones.
+    A line's `matched_name` is another chain's name of the same barcode, given
+    when the store's own name lacks the line's words (cut off or worded apart).
     `cheapest_per_line` shows the lowest price of each line among the stores'
     picks, leaving out picks marked check or of another size.
 
@@ -1134,6 +1138,8 @@ def compare_basket(
             exact += [" ".join(words[:-1] + [f]) for f in _number_forms(words[-1])]
         params[f"x{i}"] = exact
         params[f"bc{i}"] = text.strip() if text.strip().isdigit() else None
+        # (Names without the line's word at all, cut or worded apart, as
+        # "נמס מיובש בהקפאה" for "קפה נמס", do not vote.)
         # The same barcode in every chain: one chain's name can mislead
         # ("ביצים דק 200 גר' (נודלס)" is "אטריות ביצים" elsewhere), so the fit
         # is the median over the chains' names (the worse one on a tie), and the
@@ -1156,13 +1162,15 @@ def compare_basket(
                            OR length(p.item_code) >= 8 AND p.item_code IN
                               (SELECT item_code FROM alias WHERE nhit[{ai}]))),
                 cf{i} AS MATERIALIZED (
-                    SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift
+                    SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift, z.mname
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
                           WHERE length(item_code) >= 8
                             AND (own < 2 OR NOT own_hit OR item_code = %(bc{i})s)) c
                     CROSS JOIN LATERAL (
-                        SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
+                        SELECT coalesce(percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC)
+                                    FILTER (WHERE {rank_q} < 2),
+                                2) AS fit,
                                -- the size most chains give it (-1 = none): one chain's
                                -- unit fields or "30 ג" (rolls) must not set it
                                CASE WHEN count(*) > 2 THEN barcode_size(c.item_code) END AS size,
@@ -1176,6 +1184,10 @@ def compare_basket(
                                , percentile_disc(0.5) WITHIN GROUP (ORDER BY q.max_price) AS bmed
                                -- the line's other words in any chain's name of it
                                , min({lift_q}) AS lift
+                               -- the name that has the line's words best (shown when
+                               -- the store's own name lacks them)
+                               , (array_agg(q.item_name ORDER BY {lift_q}, {rank_q},
+                                            length(q.item_name) DESC))[1] AS mname
                         FROM products q WHERE q.item_code = c.item_code
                         HAVING count(*) > 1) z),
                 -- each product's fit, size, count... once, then its store prices
@@ -1196,11 +1208,12 @@ def compare_basket(
                        -- iced coffee is not 200 g of coffee
                        {VOLUME_SQL} AS vol,
                        coalesce({COUNT_SQL}, cf.cnt) AS cnt, p.own AS own_fit,
-                       cf.bmed
+                       cf.bmed,
+                       CASE WHEN NOT p.own_hit OR {lift_p} > 0 THEN cf.mname END AS matched_name
                 FROM m{i} p LEFT JOIN cf{i} cf USING (item_code))
                 SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
                        p.unit_qty, x.store_id, x.agorot, p.price_date, p.exact, p.plain_eq,
-                       p.fit, p.size, p.fresh, p.vol, p.cnt, p.own_fit, p.bmed
+                       p.fit, p.size, p.fresh, p.vol, p.cnt, p.own_fit, p.bmed, p.matched_name
                 FROM mp{i} p
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
@@ -1437,6 +1450,10 @@ def compare_basket(
             "item": lines[r["idx"]]["item"], "qty": q, "price": r["agorot"] / 100,
             "line_total": round(q * r["agorot"] / 100, 2), "item_name": r["item_name"],
             "item_code": r["item_code"], "size": r["size"],
+            # another chain's name of this barcode, when this store's name
+            # lacks the line's words (cut off, or other wording)
+            **({"matched_name": r["matched_name"]}
+               if r.get("matched_name") and r["matched_name"] != r["item_name"] else {}),
             # "4*160 גרם": the size is one unit's, the price the pack's
             # (a size already near count x the line's smallest unit is the whole pack)
             "price_per_liter_or_kg": _per_unit(
