@@ -1062,7 +1062,8 @@ def compare_basket(
     (`full_baskets`); a store whose line matched only that weaker way (while
     other stores match it fully) goes to `baskets_to_check` instead; stores missing lines are listed apart in
     `partial_baskets` with what is missing, and never ranked against full ones.
-    `cheapest_per_line` shows the lowest price of each line in the area.
+    `cheapest_per_line` shows the lowest price of each line among the stores'
+    picks, leaving out picks marked check or of another size.
 
     Still check item_name and size in `lines`; if a line picks the wrong
     thing, call again with more words, "-word", a size or a barcode. Lines in
@@ -1480,10 +1481,14 @@ def compare_basket(
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
                 "one unit of this pack is another size than the line's")
-        elif (r["idx"] in t_idx and r["size"] is None and not r["is_weighted"]):
-            # the line gives a size; this product's size is unknown
+        elif ((r["idx"] in t_idx or r["target_size"]) and r["size"] is None
+              and not r["is_weighted"]):
+            # the line is compared at a size (given, or most products'); this
+            # product's size is unknown
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
+                f"the line is compared at size {float(r['target_size']):g}, and this product's "
+                "size is unknown; read its item_name" if r["target_size"] else
                 "the line gives a size, and this product's size is unknown; read its item_name")
         elif r["fit"] > r["best"] and not (
                 r["idx"] in cnt_idx and r["cnt"] == r["target_count"]
@@ -1497,8 +1502,10 @@ def compare_basket(
             st["lines"][r["idx"]]["check"] = True
     full, unsure, partial = [], [], []
     stale_stores = 0
+    all_found = []  # each store's pick per line, for cheapest_per_line
     for st in stores.values():
         found = st.pop("lines")
+        all_found.append((st, found))
         if not st["other_sizes"]:
             del st["other_sizes"]
         st["found"] = f"{len(found)}/{n}"
@@ -1578,6 +1585,9 @@ def compare_basket(
                                and 0.75 <= float(l["size"]) / float(sizes_t[l["item"]]) <= 1.3
                                else 1)
             for l in st["lines"])
+        if round(rank_total, 2) != st["total"]:
+            # what the ranking used: other sizes scaled to the line's size
+            st["size_adjusted_total"] = round(rank_total, 2)
         day = str(st.get("prices_date") or "")[:10].replace("-", "")
         # stores with old prices after the fresh ones
         return (bool(st.get("stale")), round(rank_total, 2), other, -int(day) if day.isdigit() else 0)
@@ -1601,10 +1611,23 @@ def compare_basket(
              bool(r["target_count"]) and r["cnt"] != r["target_count"], r["fit"], r["agorot"])
         if r["idx"] not in cheapest or k < cheapest[r["idx"]][0]:
             cheapest[r["idx"]] = (k, r)
-    per_line = [{"item": lines[i]["item"], "price": r["agorot"] / 100,
-                 "item_name": r["item_name"], "size": r["size"],
-                 "store": f'{r["chain_name"]} - {r["store_name"]}', "sub_chain": r["sub_chain"]}
-                for i, (_, r) in sorted(cheapest.items())]
+    per_line = {i: {"item": lines[i]["item"], "price": r["agorot"] / 100,
+                    "item_name": r["item_name"], "size": r["size"],
+                    "store": f'{r["chain_name"]} - {r["store_name"]}', "sub_chain": r["sub_chain"]}
+                for i, (_, r) in sorted(cheapest.items())}
+    # the cheapest of the products the stores picked (as in the baskets),
+    # leaving out picks marked check or of another size than the line's
+    picks: dict = {}
+    for st, found in all_found:
+        for i, l in found.items():
+            if l.get("check") or l.get("other_size_than_line"):
+                continue
+            if i not in picks or l["price"] < picks[i]["price"]:
+                picks[i] = {"item": l["item"], "price": l["price"], "item_name": l["item_name"],
+                            "size": l.get("size"),
+                            "store": f'{st["chain_name"]} - {st["store_name"]}',
+                            "sub_chain": st.get("sub_chain")}
+    per_line = [picks.get(i) or per_line[i] for i in sorted(set(per_line) | set(picks))]
     not_found = [lines[i]["item"] for i in range(n) if i not in targets]
     if not stores:
         hint = "No store in this area matched any line. Check the city name with find_stores."
@@ -1773,7 +1796,7 @@ def compare_basket(
     if any(l.get("other_size_than_line") for st in full[:10] for l in st["lines"]):
         hint += (" Lines with other_size_than_line: true are a size other than the line's "
                  "(within -25%/+30%); for the ranking their price is scaled to the line's size "
-                 "(total stays the real price). Check them before naming a winner.")
+                 "(total stays the real price; size_adjusted_total is the one ranked). Check them before naming a winner.")
     if other_size:
         hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
                  "in the line to compare another size.")
