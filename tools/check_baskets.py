@@ -108,6 +108,11 @@ CASES = [
     (["תפוח"], "חיפה", [("apple, no puree or yogurt", lambda r, t: none_of(names(r, 0, 5), ["פרינוק", "יוגור", "עוג", "פאוץ"]))]),
     (["תפוח"], "תל אביב", [("apples are not removed in favour of potatoes", lambda r, t: "picked" not in (r.get("ambiguous_lines") or {}).get("תפוח", {}) or none_of(names(r, 0, 5), ["אדמה", "תפו"]))]),
     (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
+ (["נייר טואלט", "מגבונים", "חלב", "ביצים"], "נתניה", [  # post 312: alone the line is right, with other lines the wet kind came back
+   ("dry paper first, also next to other lines", lambda r, t: none_of(names(r, 0, 5), ["לח", "וואנס", "מגבונ"]))]),
+ (["נייר טואלט", "מגבונים", "נייר מגבת", "אבקת כביסה", "אקונומיקה", "שקיות אשפה", "נייר אלומיניום", "שמפו"], "רחובות", [  # post 313
+   ("hint does not say no store has every line while baskets_to_check has some", lambda r, t: not (r["baskets_to_check"] and "No store has every line" in (r.get("hint") or ""))),
+   ("a fresh store is ranked", lambda r, t: any(not b.get("stale") for b in r["full_baskets"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
    ("fresh cucumber", lambda r, t: none_of(names(r, 3, 5), PICKLED)),

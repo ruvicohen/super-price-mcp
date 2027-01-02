@@ -1267,6 +1267,8 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
     params: dict = {"chain": chain, "city": city, "store_ids": store_ids,
                     "floors": [int(f) for f in floors] if floors else []}
     lines, selects, t_idx, t_size, c_idx, c_cnt = [], [], [], [], [], []
+    negs: list[str] = []
+    params["negs"] = negs
     alias_conds: list[str] = []
     alias_names: list[str] = []
     for i, raw in enumerate(items):
@@ -1288,6 +1290,9 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
         text, excludes = _excludes(text)
         groups = _expand(text)
         lines.append({"item": raw, "qty": max(qty, 1)})
+        # "ללא אקונומיקה" is not "אקונומיקה"
+        first_w = re.sub(r"[^א-תA-Za-z0-9]", "", (text.split() or [""])[0])
+        negs.append(f"(ללא|בלי|נטול)[ -]*{first_w}" if len(first_w) >= 2 else "$^")
         if size:
             t_idx.append(i)
             t_size.append(size)
@@ -1546,7 +1551,10 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
                 -- a product of the right size beats one whose size is unknown
                 -- a line with no size that many stores sell by weight (fresh
                 -- "פלפל"): a product sold by weight beats a jar
-                FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
+                FROM sized ORDER BY idx, chain_id, store_id, size_class,
+                                    -- a name that says "without" the line's word
+                                    coalesce(item_name ~ (%(negs)s::text[])[idx + 1], false),
+                                    NOT exact,
                                     -- on a line with no size, a product named by the line's
                                     -- plural ("ביצים M") before "ביצי שוקולד"
                                     (cons AND target_size IS NULL),
@@ -1794,6 +1802,10 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
     # A line with no size to compare (toilet paper, eggs) can decide the
     # ranking with a much smaller pack: a price under 40% of that line's
     # median price in the full baskets sends the basket to baskets_to_check.
+    # every store's pick per line, whatever the other lines: judging a line
+    # (ambiguous kinds, small packs) must not depend on the rest of the basket
+    every = [{"chain_id": st["chain_id"], "store_id": st["store_id"],
+              "lines": list(found.values())} for st, found in all_found]
     unsized_idx = [i for i in range(n) if i in targets and targets[i] is None]
     cheap_pack = set()
     line_median = {r["idx"]: r["line_median"] for r in rows}
@@ -1816,7 +1828,7 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
                     # picks of the same kind ("חסה ערבית") cost about the same:
                     # only a price well under them is a smaller pack
                     kind = _next_word(item, l.get("item_name"))
-                    same = sorted(x["price"] for o in full + unsure for x in o["lines"]
+                    same = sorted(x["price"] for o in every for x in o["lines"]
                                   if x["item"] == item
                                   and _next_word(item, x.get("item_name")) == kind)
                     if len(same) >= 3 and l["price"] >= 0.5 * same[len(same) // 2]:
@@ -1900,6 +1912,9 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
     not_found = [lines[i]["item"] for i in range(n) if i not in targets]
     if not stores:
         hint = "No store in this area matched any line. Check the city name with find_stores."
+    elif not full and unsure:
+        hint = ("No store has every line without a doubt: the stores in baskets_to_check have "
+                "every line, some of them (check_lines) to verify.")
     elif not full:
         hint = ("No store has every line. partial_baskets shows which lines each store is "
                 "missing; search those lines with find_products and other names, or drop them.")
@@ -1930,7 +1945,7 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
     weighted_pick = {(r["chain_id"], r["store_id"], r["idx"]): bool(r["is_weighted"]) for r in rows
                      if r["size_class"] != 2}
     ambiguous = {}
-    for i, group in [(i, full + unsure) for i in range(n)]:
+    for i, group in [(i, every) for i in range(n)]:
         if lines[i]["item"] in ambiguous:
             continue
         words = lines[i]["item"].split()
@@ -1997,7 +2012,7 @@ def _compare_basket(items, city, chain, store_ids, max_stores, cap: int = 30,
     for i in unsized:
         if lines[i]["item"] in ambiguous:
             continue
-        picks = sorted((l["price"], l["item_name"]) for st in full + unsure for l in st["lines"]
+        picks = sorted((l["price"], l["item_name"]) for st in every for l in st["lines"]
                        if l["item"] == lines[i]["item"] and l.get("item_name"))
         # the cheap end: 30 stores, or half of them in a small city
         picks = picks[:min(30, max(10, len(picks) // 2))]
