@@ -1525,7 +1525,10 @@ def compare_basket(
     for r in rows:
         if r["size_class"] == 2:
             continue
-        k = (r["size_class"], r["fit"], r["agorot"])
+        # a product of the line's size and count before one whose size is
+        # unknown ("גלידה 1 ליטר" is not "גלידה חמה 15 יח") or of another count
+        k = (r["size_class"], r["size"] is None and r["idx"] in t_idx,
+             bool(r["target_count"]) and r["cnt"] != r["target_count"], r["fit"], r["agorot"])
         if r["idx"] not in cheapest or k < cheapest[r["idx"]][0]:
             cheapest[r["idx"]] = (k, r)
     per_line = [{"item": lines[i]["item"], "price": r["agorot"] / 100,
