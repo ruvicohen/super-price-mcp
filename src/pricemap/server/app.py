@@ -726,11 +726,16 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     # worse on a tie), as in compare_basket: "ביצים דק (נודלס)" is
     # "אטריות ביצים" elsewhere, so it is not ranked as eggs.
     rank_q = _rank_sql(groups, "q.item_name", params, "rq", lift=False)
-    consensus = f"""LEFT JOIN LATERAL (
-            SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
-                   CASE WHEN count(*) > 2 THEN barcode_size(p.item_code) END AS size
-            FROM products q WHERE q.item_code = p.item_code AND length(p.item_code) >= 8
-            HAVING count(*) > 1) cf ON true"""
+    # The barcode's consensus over chains, once per barcode found (not once
+    # per product or store row: that made a search take 40 s).
+    consensus = f"""codes AS MATERIALIZED (SELECT DISTINCT item_code FROM hit
+                                   WHERE length(item_code) >= 8),
+        cf AS MATERIALIZED (
+            SELECT k.item_code, k.fit, k.size FROM codes h CROSS JOIN LATERAL (
+                SELECT h.item_code, percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
+                       CASE WHEN count(*) > 2 THEN barcode_size(h.item_code) END AS size
+                FROM products q WHERE q.item_code = h.item_code
+                HAVING count(*) > 1) k)"""
     # The size most chains give the barcode (-1 = most give none): one chain's
     # "30 ג" (30 rolls) or eggs in grams must not set the size.
     size = f"(CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)"
@@ -739,47 +744,54 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     stale = "p.seen_on < current_date - 2"
     def by_chain():
             return query(
-                f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
-                           p.quantity, p.unit_qty, {size} AS size, {MIN_PRICE} AS min_price, p.max_price,
-                           p.seen_on AS price_date,
-                           round({MIN_PRICE} * 1000 / NULLIF({_pack_size_sql("p.item_name", size)}, 0), 2)
-                               AS price_per_liter_or_kg,
-                           p.stores_count AS stores, {rank} AS fit,
-                           CASE WHEN {stale} THEN true END AS stale
-                    FROM products p JOIN chains c USING (chain_id)
+                f"""WITH hit AS MATERIALIZED (
+                        SELECT c.name AS chain_name, p.chain_id, p.item_code, p.item_name,
+                               p.manufacturer, p.quantity, p.unit_qty, {MIN_PRICE} AS min_price,
+                               p.max_price, p.seen_on, p.stores_count
+                        FROM products p JOIN chains c USING (chain_id)
+                        WHERE {CHAIN_FILTER} AND {match} AND NOT (p.chain_id = ANY(%(split_ids)s))
+                          AND p.max_price > 0.1),
                     {consensus}
-                    WHERE {CHAIN_FILTER} AND {match} AND NOT (p.chain_id = ANY(%(split_ids)s))
-                      AND p.max_price > 0.1
-                    ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}{MIN_PRICE},
+                    SELECT p.chain_name, p.item_code, p.item_name, p.manufacturer,
+                           p.quantity, p.unit_qty, pp.psize AS size, p.min_price, p.max_price,
+                           p.seen_on AS price_date,
+                           round(p.min_price * 1000 / NULLIF({_pack_size_sql("p.item_name", "pp.psize")}, 0), 2)
+                               AS price_per_liter_or_kg,
+                           p.stores_count AS stores, pp.prank AS fit,
+                           CASE WHEN {stale} THEN true END AS stale
+                    FROM hit p LEFT JOIN cf USING (item_code)
+                    CROSS JOIN LATERAL (SELECT {size} AS psize, {rank} AS prank) pp
+                    ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.min_price,
                              p.item_name LIMIT %(limit)s""",
                 params,
             )
     def by_store(only_split=False):
             return query(
-            f"""SELECT {CHAIN_NAME} AS chain_name, p.item_code, min(p.item_name) AS item_name,
-                       min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
-                       min(p.unit_qty) AS unit_qty, min(pp.psize) AS size,
-                       min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
-                       -- (the pack size once per product, not once per store row)
-                       round(min(x.agorot) * 10.0
-                             / NULLIF({_pack_size_sql("min(p.item_name)", "min(pp.psize)")}, 0), 2)
+            f"""WITH hit AS MATERIALIZED (
+                    SELECT {CHAIN_NAME} AS chain_name, p.chain_id, p.item_code,
+                           min(p.item_name) AS item_name, min(p.manufacturer) AS manufacturer,
+                           min(p.quantity) AS quantity, min(p.unit_qty) AS unit_qty,
+                           min(x.agorot) AS lo, max(x.agorot) AS hi, max(p.seen_on) AS seen_on,
+                           bool_or({stale}) AS stale, count(*) AS stores,
+                           (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
+                               AS cheapest_store,
+                           array_remove(array_agg(DISTINCT s.sub_chain), NULL) AS sub_chains
+                    {STORE_PRICES}
+                    WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
+                      AND (NOT %(only_split)s OR p.chain_id = ANY(%(split_ids)s))
+                    GROUP BY {CHAIN_NAME}, p.chain_id, p.item_code),
+                {consensus}
+                SELECT p.chain_name, p.item_code, p.item_name, p.manufacturer, p.quantity,
+                       p.unit_qty, pp.psize AS size,
+                       p.lo / 100.0 AS min_price, p.hi / 100.0 AS max_price,
+                       round(p.lo * 10.0 / NULLIF({_pack_size_sql("p.item_name", "pp.psize")}, 0), 2)
                            AS price_per_liter_or_kg,
-                       max(p.seen_on) AS price_date,
-                       count(*) AS stores,
-                       (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
-                           AS cheapest_store,
-                       array_remove(array_agg(DISTINCT s.sub_chain), NULL) AS sub_chains,
-                       min(pp.prank) AS fit,
-                       CASE WHEN bool_or({stale}) THEN true END AS stale
-                {STORE_PRICES.replace("JOIN chains c USING (chain_id)",
-                                      "JOIN chains c USING (chain_id) " + consensus
-                                      # size and fit once per product, not per store row
-                                      + f" CROSS JOIN LATERAL (SELECT {size} AS psize, {rank} AS prank) pp")}
-                WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
-                  AND (NOT %(only_split)s OR p.chain_id = ANY(%(split_ids)s))
-                GROUP BY {CHAIN_NAME}, p.chain_id, p.item_code
-                ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}min(x.agorot),
-                         min(p.item_name) LIMIT %(limit)s""",
+                       p.seen_on AS price_date, p.stores, p.cheapest_store, p.sub_chains,
+                       pp.prank AS fit, CASE WHEN p.stale THEN true END AS stale
+                FROM hit p LEFT JOIN cf USING (item_code)
+                CROSS JOIN LATERAL (SELECT {size} AS psize, {rank} AS prank) pp
+                ORDER BY fit, {"price_per_liter_or_kg NULLS LAST, " if by_size else ""}p.lo,
+                         p.item_name LIMIT %(limit)s""",
             params | {"only_split": only_split},
         )
 

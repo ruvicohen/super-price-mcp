@@ -92,6 +92,8 @@ CASES = [
    ("beer unit size is 330, not 500", lambda r, t: size(r, 1) == 330)]),
  (["טונה 4 יח"], "חולון", [("one can is 100-200 g, not 160/4", lambda r, t: 100 <= (size(r, 0) or 0) <= 200)]),
  (["טונה 3 יח"], "תל אביב", [("one can is 60-200 g, not 80/3", lambda r, t: 60 <= (size(r, 0) or 0) <= 200)]),
+ (["נייר מגבת 6 גלילים"], "אשקלון", [("'6 גלילים' is a pack count", lambda r, t: r["line_sizes"][0].get("pack_count") == 6)]),
+ (["נייר טואלט 32 גלילים", "חיתולים מידה 4", "במבה 80 גרם"], "אשקלון", [("Rami Levy's cut-off names are matched by barcode", lambda r, t: any("רמי לוי" in b["chain_name"] for b in r["full_baskets"]))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
