@@ -947,19 +947,26 @@ def _line_size(text: str) -> tuple[str, float | None]:
 
 def _pack_size_sql(name: str, size: str, cnt: str = "NULL::int") -> str:
     """The whole pack's size for price per liter/kg: "4*140" with size 140
-    is 560 g; a size already of the whole pack (560) stays."""
+    is 560 g; a size already of the whole pack (560) stays; "100*10ג" (10 of
+    100 g) with the count (10) read as its size is 1000 g."""
     # a count word ("רביעיית ... 140 גרם") with a one-unit size under 400 g/ml
     words = (f"CASE WHEN {name} ~ 'רביעי' THEN 4 WHEN {name} ~ 'שלישי' THEN 3 "
              f"WHEN {name} ~ 'שישי' THEN 6 END")
     return (f"(SELECT CASE WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u AND 1.1 * u "
-            f"THEN {size} * m[1]::numeric "
+            f"THEN {size} * k "
+            f"WHEN m IS NOT NULL AND u >= 10 AND {size} = k THEN u * k "
             f"WHEN m IS NULL AND {size} < 400 AND {words} IS NOT NULL THEN {size} * {words} "
             # the count other chains' names give the barcode (a cut-off name)
             f"WHEN m IS NULL AND {size} < 400 AND {cnt} > 1 THEN {size} * {cnt} "
             f"ELSE {size} END "
-            f"FROM (SELECT m, CASE WHEN m IS NOT NULL THEN m[2]::numeric * "
-            f"CASE WHEN m[2]::numeric < 10 THEN 1000 ELSE 1 END END AS u "
-            f"FROM regexp_match({name}, '(\\d{{1,2}})\\s*[*xX]\\s*(\\d+(?:\\.\\d+)?)') AS m) pk)")
+            f"FROM (SELECT m, "
+            # one unit: the larger number ("4*140", "100*10"); litres when small
+            f"CASE WHEN m IS NOT NULL THEN CASE WHEN m[3] IS NOT NULL AND m[2]::numeric < 10 "
+            f"THEN m[2]::numeric * 1000 ELSE greatest(m[1]::numeric, m[2]::numeric) END END AS u, "
+            f"CASE WHEN m IS NOT NULL THEN CASE WHEN m[3] IS NOT NULL AND m[2]::numeric < 10 "
+            f"THEN m[1]::numeric ELSE least(m[1]::numeric, m[2]::numeric) END END AS k "
+            f"FROM regexp_match({name}, "
+            f"'(?:^|[^0-9.])(\\d{{1,3}}(?:\\.\\d+)?)\\s*[*xX]\\s*(\\d+(?:\\.\\d+)?)\\s*(ליטר|ל(?![א-ת]))?') AS m) pk)")
 
 
 def _per_unit(agorot: int, size) -> float | None:
@@ -1242,48 +1249,57 @@ def compare_basket(
                or r["idx"] in c_idx}
     # (only on lines that write the count; "ביצים" alone keeps its sizes)
     if set(c_idx) & cnt_idx:
-        def _unit(r, smallest):
-            m = re.search(r"(\d{1,2})\s*[*xX]\s*(\d+(?:\.\d+)?)\s*(ליטר|ל(?![א-ת]))?",
-                          r["item_name"] or "")
-            # a small number is litres only when it says so ("6*1.5 ל");
-            # "4*1" is a cut-off "4*140"
-            if m and (float(m.group(2)) >= 10 or m.group(3)):
-                u = float(m.group(2))
-                return u * 1000 if u < 10 else u
-            size, cnt = r["size"], r["cnt"]
-            # divide a whole-pack size only when the result is a unit size
-            # that names with "N*S" show for this line ("רביעיית" 560 -> 140);
-            # without such evidence the size stays (140 is already one can)
-            if size and cnt and cnt > 1 and any(
-                    0.8 <= float(size) / cnt / e <= 1.25 for e in smallest):
-                return float(size) / cnt
-            return float(size) if size else None
-
         def _named_unit(r):
-            m = re.search(r"(\d{1,2})\s*[*xX]\s*(\d+(?:\.\d+)?)\s*(ליטר|ל(?![א-ת]))?",
+            """One unit's size written in the name: "4*140" -> 140, "100*10ג"
+            (100 g x 10) -> 100, "6*1.5 ל" -> 1500. "4*1" (cut off) -> None."""
+            m = re.search(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*[*xX]\s*(\d+(?:\.\d+)?)\s*(ליטר|ל(?![א-ת]))?",
                           r["item_name"] or "")
-            if m and (float(m.group(2)) >= 10 or m.group(3)):
-                u = float(m.group(2))
-                return u * 1000 if u < 10 else u
-            return None
+            if not m:
+                return None
+            a, b = float(m.group(1)), float(m.group(2))
+            if m.group(3) and b < 10:
+                return b * 1000
+            u = max(a, b)  # the count is the smaller number
+            return u if u >= 10 and min(a, b) < u else None
+
+        def _unit(r, target=None):
+            u = _named_unit(r)
+            if u:
+                return u
+            size, cnt = r["size"], r["cnt"]
+            if not size:
+                return None
+            size = float(size)
+            if cnt and cnt > 1 and target:
+                # the whole pack (432 g of a 4-pack on a 160 g line) or one unit
+                if 0.5 <= size / (cnt * target) <= 2 and not 0.75 <= size / target <= 1.33:
+                    return size / cnt
+            elif cnt and cnt > 1 and r["item_idx_named"]:
+                if any(0.8 <= size / cnt / e <= 1.25 for e in r["item_idx_named"]):
+                    return size / cnt
+            return size
         named: dict = {}
         for r in rows:
             if r["idx"] in c_idx and _named_unit(r):
                 named.setdefault(r["idx"], set()).add(_named_unit(r))
+        # first pass: units from names and clear whole packs; the line's unit
+        # from packs of the asked count
         units: dict = {}
         for r in rows:
             if r["idx"] in c_idx and not r["is_weighted"]:
-                r["unit_size"] = _unit(r, named.get(r["idx"], set()))
-                # the line's unit from packs of the asked count only
+                r["item_idx_named"] = named.get(r["idx"], set())
+                r["unit_size"] = _unit(r)
                 if r["unit_size"] and r["cnt"] == r["target_count"] and r["size_class"] != 2:
                     units.setdefault(r["idx"], []).append(round(r["unit_size"]))
         unit_target = {i: max(set(v), key=v.count) for i, v in units.items()}
+        # second pass: a size near count x the line's unit is the whole pack
         for r in rows:
-            if r["idx"] in unit_target and r.get("unit_size"):
-                r["pack_size"] = r["size"]
-                r["size"] = round(r["unit_size"], 1)
-                r["target_size"] = unit_target[r["idx"]]
-            elif r["idx"] in unit_target:
+            if r["idx"] in unit_target and "unit_size" in r:
+                r["unit_size"] = _unit(r, unit_target[r["idx"]])
+            if r["idx"] in unit_target:
+                if r.get("unit_size"):
+                    r["pack_size"] = r["size"]
+                    r["size"] = round(r["unit_size"], 1)
                 r["target_size"] = unit_target[r["idx"]]
     targets = {r["idx"]: r["target_size"] for r in rows}
     # a pack count is compared (and shown) only on a line with no weight or volume
@@ -1601,6 +1617,12 @@ def compare_basket(
     # The products each line got in the ranked stores: the cheapest match can
     # be another kind of the product ("נייר טואלט לח" for "נייר טואלט").
     shown = full[:max(1, min(int(max_stores), 30))]
+    if shown:
+        unknown = [l["item"] for l in shown[0]["lines"]
+                   if l.get("size") is None and sizes_t.get(l["item"]) and not l.get("fresh_by_weight")]
+        if unknown:
+            hint += (" The first basket has a product of unknown size for: " + ", ".join(unknown)
+                     + " (size null); read its item_name, it may be smaller (a mini pita) or larger.")
     # An agent may read only the start of the hint: when the first basket
     # got another kind for an ambiguous line, say it first.
     if shown and ambiguous:

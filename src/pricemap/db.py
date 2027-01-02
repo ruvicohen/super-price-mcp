@@ -181,6 +181,11 @@ SELECT CASE WHEN s > 0 AND s < 100000 THEN round(s, 1) END FROM (SELECT CASE
     -- sold by length (toilet paper, foil): no weight or volume; paper goods
     -- are sold by rolls or sheets, their "ג" or grams field is a count
     WHEN unit IN ('מטרים', 'מטר') OR name ~ '(נייר|מגבות|ממחטות|טישו)' THEN NULL ELSE COALESCE(
+    -- "100*10ג" is 10 units of 100 g (the unit word follows the count): one
+    -- unit is the larger number; "4*140 גרם" stays 140 below
+    (SELECT m[1]::numeric FROM regexp_match(name,
+        '(?:^|[^0-9.])(\d{2,3})\s*[*xX]\s*(\d{1,2})\s*(גרם|גר|ג''|ג|מ"ל|מל)(?![א-ת])') AS m
+     WHERE m[1]::numeric > m[2]::numeric),
     (SELECT CASE
             -- paper goods: "30 ג" is 30 rolls (גלילים), not grams
             WHEN m[2] IN ('ג', 'ג''') AND name ~ '(נייר|מגבות|ממחטות|טישו)' THEN NULL
