@@ -1165,7 +1165,8 @@ def compare_basket(
             # or another chain's name ("ביצת הפתעה")
             # ...nor in any other chain ("חיתולי פמפרס" is "חיתולים פמפרס" elsewhere)
             cons_sql = f"(p.item_name !~ %(cf_full{i})s AND NOT coalesce(cf.has_full, false))"
-            has_full = f"bool_or(q.item_name ~ %(cf_full{i})s)"
+            # (half of its names or more: one chain's "ביצים שוקולד" is not enough)
+            has_full = f"(2 * count(*) FILTER (WHERE q.item_name ~ %(cf_full{i})s) >= count(*))"
         else:
             cons_sql, has_full = "false", "false"
         alias_conds.append(other)  # all lines in one scan of products (alias)

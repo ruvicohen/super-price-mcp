@@ -101,6 +101,8 @@ CASES = [
  (["חיתולים מידה 4"], "באר שבע", [("'טיטולים שלב 4' is 'חיתולים מידה 4' (7290000201849)", lambda r, t: any(str(b["lines"][0]["item_code"]) == "7290000201849" for b in r["full_baskets"]))]),
  (["פיתות 10 יח"], "ירושלים", [("a cheaper 10-pack of unknown size is not dropped (7296073415862, was 8.50)", lambda r, t: any(str(b["lines"][0]["item_code"]) == "7296073415862" for b in r["full_baskets"]))]),
  (["ביצים"], "באר שבע", [("no chocolate eggs", lambda r, t: none_of(names(r, 0, 30), ["שוקולד", "קינדר", "הפתעה"]))]),
+    (["ביצים"], "בני ברק", [("no chocolate eggs", lambda r, t: none_of(names(r, 0, 30), ["שוקולד", "קינדר", "הפתעה"]))]),
+    (["נייר טואלט"], "פתח תקווה", [("dry paper first, or the line is ambiguous", lambda r, t: amb(r, "נייר טואלט") or none_of(names(r, 0, 3), ["לח", "וואנס", "מגבונ"]))]),
     (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
@@ -110,7 +112,7 @@ CASES = [
 bad = total = 0
 for items, city, checks in CASES:
     t = time.time()
-    try: r, err = basket(items, city, 12 if items == ["תפוח"] else 5), None  # the apple warning once depended on max_stores
+    try: r, err = basket(items, city, 12 if items == ["תפוח"] else 30 if items == ["ביצים"] else 5), None  # the apple warning once depended on max_stores
     except Exception as e: r, err = None, repr(e)[:120]
     t = time.time() - t
     print(f"\n{city} {items if len(items) < 7 else str(len(items)) + ' lines'}  {t:.1f}s  full={r and r['full_baskets_count']}")
