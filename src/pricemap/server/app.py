@@ -1163,9 +1163,11 @@ def compare_basket(
             params[f"cf_full{i}"] = "(^|[^א-ת])" + re.escape(full)
             # not named by the full word: by its form before a word, the singular,
             # or another chain's name ("ביצת הפתעה")
-            cons_sql = f"(p.item_name !~ %(cf_full{i})s)"
+            # ...nor in any other chain ("חיתולי פמפרס" is "חיתולים פמפרס" elsewhere)
+            cons_sql = f"(p.item_name !~ %(cf_full{i})s AND NOT coalesce(cf.has_full, false))"
+            has_full = f"bool_or(q.item_name ~ %(cf_full{i})s)"
         else:
-            cons_sql = "false"
+            cons_sql, has_full = "false", "false"
         alias_conds.append(other)  # all lines in one scan of products (alias)
         alias_names.append(other_name)
         ai = len(alias_conds)
@@ -1207,7 +1209,7 @@ def compare_basket(
                               (SELECT a.item_code FROM alias a WHERE a.nhit[{ai}]
                                GROUP BY a.item_code HAVING {BORROW_OK}))),
                 cf{i} AS MATERIALIZED (
-                    SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift, z.mname
+                    SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift, z.mname, z.has_full
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
                           WHERE length(item_code) >= 8 AND item_code !~ {SHOP_CODES}
@@ -1233,6 +1235,7 @@ def compare_basket(
                                -- the store's own name lacks them)
                                , (array_agg(q.item_name ORDER BY {lift_q}, {rank_q},
                                             length(q.item_name) DESC))[1] AS mname
+                               , {has_full} AS has_full
                         FROM products q WHERE q.item_code = c.item_code
                         HAVING count(*) > 1) z),
                 -- each product's fit, size, count... once, then its store prices
