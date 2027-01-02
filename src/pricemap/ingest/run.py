@@ -291,6 +291,21 @@ def _price(agorot_value: int) -> Decimal:
 
 
 SEED_STORES = Path(__file__).with_name("seed_stores")
+# Cities checked by hand where a chain's file is wrong ("אור עקיבא" filed as
+# חיפה): chain_id,store_id,city,why. They win over every file.
+CITY_FIXES = Path(__file__).with_name("store_city_fixes.csv")
+_FIXES: dict | None = None
+
+
+def fixed_city(chain_id: str, store_id: int, city: str | None) -> str | None:
+    global _FIXES
+    if _FIXES is None:
+        _FIXES = {}
+        if CITY_FIXES.exists():
+            with CITY_FIXES.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    _FIXES[(r["chain_id"], int(r["store_id"]))] = r["city"]
+    return _FIXES.get((str(chain_id), int(store_id)), city)
 
 
 def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, stores,
@@ -324,10 +339,16 @@ def load_stores(conn, scraper: str, chain_id: str, chain_name: str | None, store
                ON CONFLICT (chain_id, store_id) DO UPDATE """ + on_conflict,
             [
                 (chain_id, s.store_id, s.name, s.sub_chain, s.address,
-                 store_city(s.city, s.name, s.address), s.zip_code)
+                 fixed_city(chain_id, s.store_id, store_city(s.city, s.name, s.address)), s.zip_code)
                 for s in stores
             ],
         )
+        # hand-checked cities win, also over a saved list's existing city
+        fixed_city("", 0, None)  # loads the list
+        fixes = [(c, chain_id, sid) for (cid, sid), c in (_FIXES or {}).items()
+                 if cid == str(chain_id)]
+        if fixes:
+            cur.executemany("UPDATE stores SET city = %s WHERE chain_id = %s AND store_id = %s", fixes)
     return len(stores)
 
 

@@ -676,7 +676,10 @@ def _rank_sql(groups: list[list[list[str]]], column: str, params: dict, name: st
             # word: it ranks 0 when another word follows.
             top = "0.5" if alt in plurals else "0"
             if alt in construct:
-                params[key + "w"] = "^" + re.escape(alt) + "\\s+[א-תA-Za-z]"
+                # ...unless the full word comes later: then "ביצי" is a brand
+                # ("ביצי הכפר ביצים אורגניות"), and the later word ranks it
+                params[key + "w"] = ("^" + re.escape(alt) + "\\s+(?!.*\\s" + re.escape(group[0][0])
+                                     + "([^א-תA-Za-z]|$))[א-תA-Za-z]")
             case = (f"CASE WHEN {column} ~* %({key}w)s THEN {top} "
                     f"WHEN {column} ILIKE %({key})s || '%%' THEN 0.5 "
                     f"WHEN {column} ILIKE '%% ' || %({key})s || '%%' THEN 1 ELSE 2 END")
@@ -739,7 +742,8 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                 f"""SELECT c.name AS chain_name, p.item_code, p.item_name, p.manufacturer,
                            p.quantity, p.unit_qty, {size} AS size, {MIN_PRICE} AS min_price, p.max_price,
                            p.seen_on AS price_date,
-                           round({MIN_PRICE} * 1000 / NULLIF({size}, 0), 2) AS price_per_liter_or_kg,
+                           round({MIN_PRICE} * 1000 / NULLIF({_pack_size_sql("p.item_name", size)}, 0), 2)
+                               AS price_per_liter_or_kg,
                            p.stores_count AS stores, {rank} AS fit,
                            CASE WHEN {stale} THEN true END AS stale
                     FROM products p JOIN chains c USING (chain_id)
@@ -756,7 +760,7 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                        min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
                        min(p.unit_qty) AS unit_qty, min({size}) AS size,
                        min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
-                       round(min(x.agorot) * 10.0 / NULLIF(min({size}), 0), 2)
+                       round(min(x.agorot) * 10.0 / NULLIF(min({_pack_size_sql("p.item_name", size)}), 0), 2)
                            AS price_per_liter_or_kg,
                        max(p.seen_on) AS price_date,
                        count(*) AS stores,
@@ -936,6 +940,16 @@ def _line_size(text: str) -> tuple[str, float | None]:
         return text, None
     size = float(m.group(1)) * (1000 if m.group(2) in SIZE_THOUSANDS else 1)
     return (text[:m.start()] + " " + text[m.end():]).strip(), size
+
+
+def _pack_size_sql(name: str, size: str) -> str:
+    """The whole pack's size for price per liter/kg: "4*140" with size 140
+    is 560 g; a size already of the whole pack (560) stays."""
+    return (f"(SELECT CASE WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u AND 1.1 * u "
+            f"THEN {size} * m[1]::numeric ELSE {size} END "
+            f"FROM (SELECT m, CASE WHEN m IS NOT NULL THEN m[2]::numeric * "
+            f"CASE WHEN m[2]::numeric < 10 THEN 1000 ELSE 1 END END AS u "
+            f"FROM regexp_match({name}, '(\\d{{1,2}})\\s*[*xX]\\s*(\\d+(?:\\.\\d+)?)') AS m) pk)")
 
 
 def _per_unit(agorot: int, size) -> float | None:
