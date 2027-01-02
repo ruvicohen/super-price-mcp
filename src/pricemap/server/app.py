@@ -1375,7 +1375,10 @@ def compare_basket(
                                     -- a can of no size for "טונה 140 גרם"); a product
                                     -- sold by weight has no pack size: it is not
                                     -- "size unknown" (fresh pepper vs a jar)
+                                    -- (only when the user wrote the size: on "פיתות 10 יח"
+                                    -- a 10-pack of no size competes by price)
                                     (size IS NULL AND target_size IS NOT NULL
+                                     AND idx = ANY(%(t_idx)s::int[])
                                      AND NOT coalesce(is_weighted, false)),
                                     -- the line's own size before a near one (500 g before
                                     -- 400 g), when the user wrote the size
