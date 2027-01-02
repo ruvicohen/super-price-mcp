@@ -1064,7 +1064,7 @@ def compare_basket(
                     FROM products p JOIN area_chain ac USING (chain_id)
                     WHERE p.store_ids && ac.ids AND {match}),
                 cf{i} AS MATERIALIZED (
-                    SELECT c.item_code, z.fit, z.size, z.cnt
+                    SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
                           WHERE length(item_code) >= 8 AND own < 2) c
@@ -1080,6 +1080,7 @@ def compare_basket(
                                      AND 3 * count({COUNT_SQL.replace("p.", "q.")}) >= count(*)
                                     THEN mode() WITHIN GROUP (ORDER BY {COUNT_SQL.replace("p.", "q.")})
                                END AS cnt
+                               , percentile_disc(0.5) WITHIN GROUP (ORDER BY q.max_price) AS bmed
                         FROM products q WHERE q.item_code = c.item_code
                         HAVING count(*) > 1) z)
                 SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
@@ -1095,7 +1096,8 @@ def compare_basket(
                        -- sold by volume (true) or by weight (false): 230 ml of
                        -- iced coffee is not 200 g of coffee
                        {VOLUME_SQL} AS vol,
-                       coalesce({COUNT_SQL}, cf.cnt) AS cnt
+                       coalesce({COUNT_SQL}, cf.cnt) AS cnt,
+                       cf.bmed
                 FROM m{i} p LEFT JOIN cf{i} cf USING (item_code)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
@@ -1209,6 +1211,9 @@ def compare_basket(
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
                                     NOT (coalesce(is_weighted, false)
                                          AND target_size IS NULL AND w_share >= 0.5), fit,
+                                    -- the line's own size before a near one (500 g before 400 g)
+                                    (target_size IS NOT NULL AND size IS NOT NULL
+                                     AND abs(size / target_size - 1) > 0.05),
                                     -- a product sold by weight has no pack size: it is
                                     -- not "size unknown" (fresh pepper vs a jar)
                                     (size IS NULL AND target_size IS NOT NULL
@@ -1291,6 +1296,13 @@ def compare_basket(
             st["lines"][r["idx"]]["check_reason"] = (
                 "many stores here sell this line by weight (fresh); this store "
                 "only has a packed kind (a jar, a dried pack...)")
+        elif (r["bmed"] and not r["is_weighted"] and r["agorot"] < 40 * float(r["bmed"])):
+            # under 40% of the usual price of this barcode in the chains: maybe
+            # a chain's typo (a 4-pack at 5.90), maybe a real deal
+            st["lines"][r["idx"]]["check"] = True
+            st["lines"][r["idx"]]["check_reason"] = (
+                f"price far below this product's usual price in other chains "
+                f"({float(r['bmed']):.2f}); maybe a chain's error")
         elif (r["idx"] in t_idx and r["size"] is None and not r["is_weighted"]):
             # the line gives a size; this product's size is unknown
             st["lines"][r["idx"]]["check"] = True
@@ -1373,9 +1385,17 @@ def compare_basket(
     # equal totals: fewer lines of another size first, then fresher prices
     def order(st):
         other = sum(1 for l in st["lines"] if l.get("other_size_than_line"))
+        # another size counts at its price scaled to the line's size
+        # (400 g at 3.50 ranks as 500 g at 4.38); the total shown stays real
+        rank_total = sum(
+            l["line_total"] * (float(sizes_t[l["item"]]) / float(l["size"])
+                               if l.get("other_size_than_line") and l.get("size")
+                               and sizes_t.get(l["item"]) else 1)
+            for l in st["lines"])
         day = str(st.get("prices_date") or "")[:10].replace("-", "")
         # stores with old prices after the fresh ones
-        return (bool(st.get("stale")), st["total"], other, -int(day) if day.isdigit() else 0)
+        return (bool(st.get("stale")), round(rank_total, 2), other, -int(day) if day.isdigit() else 0)
+    sizes_t = {lines[i]["item"]: targets[i] for i in range(n) if targets.get(i)}
     full.sort(key=order)
     unsure.sort(key=order)
     for st in full + unsure + partial:
@@ -1556,7 +1576,8 @@ def compare_basket(
                  "fresh prices. Tell the user the date and that today's price may differ.")
     if any(l.get("other_size_than_line") for st in full[:10] for l in st["lines"]):
         hint += (" Lines with other_size_than_line: true are a size other than the line's "
-                 "(within -25%/+30%): check them before naming a winner.")
+                 "(within -25%/+30%); for the ranking their price is scaled to the line's size "
+                 "(total stays the real price). Check them before naming a winner.")
     if other_size:
         hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
                  "in the line to compare another size.")
@@ -1715,7 +1736,11 @@ def get_promotions(
                    -- a Shufersal promotion can run in יש חסד stores too
                    pr.promotion_id, pr.description,
                    pr.starts_at, pr.ends_at, pr.is_club_only, pr.club, pr.is_coupon,
-                   pr.min_qty, pr.max_qty, pr.discounted_price, pr.discounted_unit_price,
+                   pr.min_qty, pr.max_qty, pr.discounted_price,
+                   -- the chains' own field is often per 100 g or per measure unit
+                   CASE WHEN pr.discounted_price IS NOT NULL AND pr.min_qty >= 1
+                        THEN round(pr.discounted_price / pr.min_qty, 2)
+                        ELSE pr.discounted_unit_price END AS discounted_unit_price,
                    pr.discount_rate, pr.min_purchase_amount,
                    pr.regular_price, pr.percent_off,
                    CASE WHEN pr.percent_off IS NULL AND pr.regular_price IS NOT NULL THEN

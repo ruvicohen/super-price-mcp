@@ -81,6 +81,8 @@ CASES = [
  (["ביצים 12 L"], "כפר סבא", [("regular L eggs before omega", lambda r, t: none_of(names(r, 0, 5), ["אומגה"]))]),
  (["טונה 4 יח"], "כפר סבא", [("per-kg price counts the pack once (560 g is the whole pack)", lambda r, t: bool(r["full_baskets"]) and all((b["lines"][0].get("price_per_liter_or_kg") or 99) > 13 for b in r["full_baskets"][:10]))]),
  (["נייר טואלט 32 יח -לח", "טונה רביעייה"], "חיפה", [("no Or Akiva store (Rami Levy 64) in Haifa", lambda r, t: bool(r["full_baskets"]) and not any("אור עקיבא" in (b.get("store_name") or "") for b in r["full_baskets"]))]),
+ (["פסטה 500 גרם"], "אשדוד", [("Yohananof sells 500 g pasta, so not its 400 g", lambda r, t: bool(r["full_baskets"]) and not any("יוחננוף" in b["chain_name"] and b["lines"][0]["size"] != 500 for b in r["full_baskets"]))]),
+ (["קפה נמס 200 גרם", "סוכר 1 קג"], "אשדוד", [("3 in 1 mix is not instant coffee", lambda r, t: none_of(names(r, 0, 5), ["3 ב 1", "3 ב-1", "3ב1"]))]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),
