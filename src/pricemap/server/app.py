@@ -1036,6 +1036,7 @@ def compare_basket(
         raise ToolError("At most 40 basket lines")
     params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
     lines, selects, t_idx, t_size, c_idx, c_cnt = [], [], [], [], [], []
+    alias_conds: list[str] = []
     for i, raw in enumerate(items):
         m = BASKET_QTY.match(raw)
         qty = int(m.group(1)) if m else 1
@@ -1071,6 +1072,8 @@ def compare_basket(
         other = _match_sql(groups, ["q.item_name", "q.manufacturer"], params, f"bq{i}",
                            code_col="q.item_code", excludes=excludes)
         lift_q = _lift_sql(groups, "q.item_name", params, f"lf{i}")
+        alias_conds.append(other)  # all lines in one scan of products (alias)
+        ai = len(alias_conds)
         # Fresh produce sold by weight and named just the line ("מלפפון",
         # "עגבניה ארוזה") wins in a store over longer names ("מלפפונים
         # חמוצים", "עגבניות מרוסקות"). Packed goods (eggs) are not affected.
@@ -1088,17 +1091,14 @@ def compare_basket(
         # Matching products once (m), the other chains' names once per
         # barcode (cf), then each store's price.
         selects.append(
-            f"""(WITH a{i} AS MATERIALIZED (
-                    SELECT DISTINCT q.item_code FROM products q
-                    WHERE length(q.item_code) >= 8 AND {other}),
-                m{i} AS MATERIALIZED (
+            f"""(WITH m{i} AS MATERIALIZED (
                     SELECT p.chain_id, p.item_code, p.item_name, p.quantity, p.unit_qty,
                            p.is_weighted, p.seen_on, p.store_ids, p.prices, p.min_price,
                            p.max_price, ac.ids, {PLAIN_NAME} AS plain, {rank} AS own,
                            {match} AS own_hit
                     FROM products p JOIN area_chain ac USING (chain_id)
                     WHERE p.store_ids && ac.ids
-                      AND ({match} OR p.item_code IN (SELECT item_code FROM a{i}))),
+                      AND ({match} OR p.item_code IN (SELECT item_code FROM alias WHERE hit[{ai}]))),
                 cf{i} AS MATERIALIZED (
                     SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift
                     -- names with the line only inside a word never win: skip them
@@ -1151,6 +1151,11 @@ def compare_basket(
                 WHERE {CHAIN_FILTER} AND {CITY_FILTER}
                   AND (%(store_ids)s::int[] IS NULL OR s.store_id = ANY(%(store_ids)s))),
             area_chain AS (SELECT chain_id, array_agg(store_id) AS ids FROM area GROUP BY chain_id),
+            -- barcodes whose name in some chain has a line's words, per line
+            alias AS MATERIALIZED (
+                SELECT q.item_code, ARRAY[{", ".join(alias_conds)}] AS hit
+                FROM products q
+                WHERE length(q.item_code) >= 8 AND ({" OR ".join(alias_conds)})),
             cand AS ({" UNION ALL ".join(selects)}),
             -- a mere substring match ("סרדינים בשמן" for "שמן") only counts
             -- when no store has a real match
