@@ -1371,13 +1371,15 @@ def compare_basket(
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
                                     NOT (coalesce(is_weighted, false)
                                          AND target_size IS NULL AND w_share >= 0.5), fit,
+                                    -- a known size before an unknown one (160 g before
+                                    -- a can of no size for "טונה 140 גרם"); a product
+                                    -- sold by weight has no pack size: it is not
+                                    -- "size unknown" (fresh pepper vs a jar)
+                                    (size IS NULL AND target_size IS NOT NULL
+                                     AND NOT coalesce(is_weighted, false)),
                                     -- the line's own size before a near one (500 g before 400 g)
                                     (target_size IS NOT NULL AND size IS NOT NULL
                                      AND abs(size / target_size - 1) > 0.05),
-                                    -- a product sold by weight has no pack size: it is
-                                    -- not "size unknown" (fresh pepper vs a jar)
-                                    (size IS NULL AND target_size IS NOT NULL
-                                     AND NOT coalesce(is_weighted, false)),
                                     agorot, item_name)
             , line_med AS (
                 -- the line's median over ALL matching products in the area's
@@ -1534,7 +1536,8 @@ def compare_basket(
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
                 "one unit of this pack is another size than the line's")
-        elif ((r["idx"] in t_idx or r["target_size"]) and r["size"] is None
+        elif ((r["idx"] in t_idx or (r["target_size"] and r["idx"] not in c_idx))
+              and r["size"] is None
               and not r["is_weighted"]):
             # the line is compared at a size (given, or most products'); this
             # product's size is unknown
@@ -1698,7 +1701,8 @@ def compare_basket(
         hint += (" baskets_to_check: stores that have every line, but some lines "
                  "(check_lines, \"check\": true) only as a weaker name match, e.g. "
                  "\"אטריות ביצים\" for \"ביצים\". Read their item_name: if it is the same "
-                 "product, the store belongs in the ranking; if not, it lacks the line.")
+                 "product, the store belongs in the ranking; if not, it lacks the line. "
+                 "cheapest_per_line leaves out those picks.")
     # Lines whose products mostly carry no size (eggs, paper towels): stores
     # may have picked different packs, so the ranking can mislead.
     unsized = [i for i in range(n) if i in targets and targets[i] is None]
