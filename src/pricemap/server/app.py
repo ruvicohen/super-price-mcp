@@ -1152,6 +1152,11 @@ def compare_basket(
         other_name = _match_sql(groups, ["q.item_name"], params, f"bn{i}",
                                 code_col="q.item_code", excludes=excludes)
         lift_q = _lift_sql(groups, "q.item_name", params, f"lf{i}")
+        # a store's own name with its own size number ("שלב4+") is not
+        # overruled by other chains' cut names ("שלב4")
+        own_size = ("CASE WHEN p.item_name ~* '(מידה|שלב)[^0-9א-ת]{0,3}[0-9]' THEN 1 ELSE"
+                    if any(_size_number(g, wi) for g in groups for wi in range(len(g))) else "")
+        own_size_end = " END" if own_size else ""
         alias_conds.append(other)  # all lines in one scan of products (alias)
         alias_names.append(other_name)
         ai = len(alias_conds)
@@ -1230,7 +1235,7 @@ def compare_basket(
                        (p.plain = ANY(%(x{i})s)) AS plain_eq,
                        CASE WHEN p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
                             ELSE GREATEST(coalesce(cf.fit, p.own),
-                                          LEAST({lift_p}, coalesce(cf.lift, 1))) END AS fit,
+                                          LEAST({lift_p}, {own_size} coalesce(cf.lift, 1){own_size_end})) END AS fit,
                        (CASE WHEN cf.size IS NULL THEN {SIZE_SQL} WHEN cf.size > 0 THEN cf.size END)
                            AS size,
                        -- a fresh product sold by weight whose name starts with the line
