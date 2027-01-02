@@ -758,21 +758,23 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
             return query(
             f"""SELECT {CHAIN_NAME} AS chain_name, p.item_code, min(p.item_name) AS item_name,
                        min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
-                       min(p.unit_qty) AS unit_qty, min({size}) AS size,
+                       min(p.unit_qty) AS unit_qty, min(pp.psize) AS size,
                        min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
                        -- (the pack size once per product, not once per store row)
                        round(min(x.agorot) * 10.0
-                             / NULLIF({_pack_size_sql("min(p.item_name)", f"min({size})")}, 0), 2)
+                             / NULLIF({_pack_size_sql("min(p.item_name)", "min(pp.psize)")}, 0), 2)
                            AS price_per_liter_or_kg,
                        max(p.seen_on) AS price_date,
                        count(*) AS stores,
                        (array_agg(s.name || ', ' || coalesce(s.city, '') ORDER BY x.agorot))[1]
                            AS cheapest_store,
                        array_remove(array_agg(DISTINCT s.sub_chain), NULL) AS sub_chains,
-                       min({rank}) AS fit,
+                       min(pp.prank) AS fit,
                        CASE WHEN bool_or({stale}) THEN true END AS stale
                 {STORE_PRICES.replace("JOIN chains c USING (chain_id)",
-                                      "JOIN chains c USING (chain_id) " + consensus)}
+                                      "JOIN chains c USING (chain_id) " + consensus
+                                      # size and fit once per product, not per store row
+                                      + f" CROSS JOIN LATERAL (SELECT {size} AS psize, {rank} AS prank) pp")}
                 WHERE {CHAIN_FILTER} AND {CITY_FILTER} AND {STORE_FILTER} AND {match}
                   AND (NOT %(only_split)s OR p.chain_id = ANY(%(split_ids)s))
                 GROUP BY {CHAIN_NAME}, p.chain_id, p.item_code
