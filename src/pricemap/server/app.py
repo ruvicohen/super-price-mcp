@@ -1387,6 +1387,9 @@ def compare_basket(
                 -- a line with no size that many stores sell by weight (fresh
                 -- "פלפל"): a product sold by weight beats a jar
                 FROM sized ORDER BY idx, chain_id, store_id, size_class, NOT exact,
+                                    -- on a line with no size, a product named by the line's
+                                    -- plural ("ביצים M") before "ביצי שוקולד"
+                                    (cons AND target_size IS NULL),
                                     -- a cheap pick of unknown size on a line of a common
                                     -- size would go to check: another product first
                                     (size IS NULL AND target_size IS NOT NULL
@@ -1673,8 +1676,10 @@ def compare_basket(
         # (400 g at 3.50 ranks as 500 g at 4.38); the total shown stays real
         rank_total = sum(
             l["line_total"] * (float(sizes_t[l["item"]]) / float(l["size"])
+                               # only where the user wrote the size: otherwise the
+                               # real total ranks (people pay the total)
                                if l.get("other_size_than_line") and l.get("size")
-                               and sizes_t.get(l["item"])
+                               and sizes_t.get(l["item"]) and l["item"] in written_size
                                # only a near size: 640 g may be the whole 4-pack
                                # of a 160 g line
                                and 0.75 <= float(l["size"]) / float(sizes_t[l["item"]]) <= 1.3
@@ -1687,6 +1692,7 @@ def compare_basket(
         # stores with old prices after the fresh ones
         return (bool(st.get("stale")), round(rank_total, 2), other, -int(day) if day.isdigit() else 0)
     sizes_t = {lines[i]["item"]: targets[i] for i in range(n) if targets.get(i)}
+    written_size = {lines[i]["item"] for i in t_idx}
     count_lines = {lines[i]["item"] for i in target_counts}
     full.sort(key=order)
     unsure.sort(key=order)
@@ -1715,7 +1721,8 @@ def compare_basket(
     picks: dict = {}
     for st, found in all_found:
         for i, l in found.items():
-            if l.get("check") or l.get("other_size_than_line"):
+            # another size only matters where the user wrote the size
+            if l.get("check") or (l.get("other_size_than_line") and i in t_idx):
                 continue
             key = (bool(st.get("stale")), l["price"])  # fresh prices first
             if i not in picks or key < picks[i][0]:
@@ -1896,7 +1903,7 @@ def compare_basket(
     if any(l.get("other_size_than_line") for st in full[:10] for l in st["lines"]):
         hint += (" Lines with other_size_than_line: true are a size other than the line's "
                  "(within -25%/+30%); for the ranking their price is scaled to the line's size "
-                 "(total stays the real price; size_adjusted_total is the one ranked). Check them before naming a winner.")
+                 "(total stays the real price; size_adjusted_total is the one ranked, only on lines whose size the user wrote). Check them before naming a winner.")
     if other_size:
         hint += (" Some stores have a line only in other sizes (`other_sizes`); write a size "
                  "in the line to compare another size.")
