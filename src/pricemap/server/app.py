@@ -591,7 +591,7 @@ def _size_number(group: list[list[str]], wi: int) -> str | None:
     alt = group[wi][0]
     if wi > 0 and alt.isdigit() and len(alt) <= 2 and group[wi - 1][0] in SIZE_NUMBER_WORDS:
         word = SIZE_WORD_SAME.get(group[wi - 1][0], group[wi - 1][0])
-        return rf"({word})[^0-9א-ת+]{{0,3}}{alt}([^0-9+]|$)"
+        return rf"({word})[^0-9א-ת+]{{0,3}}{alt}(?![0-9]|\s*\+)"
     return None
 
 

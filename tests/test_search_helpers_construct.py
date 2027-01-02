@@ -39,3 +39,12 @@ def test_size_word_either():
     rx = _size_number([["חיתולים"], ["מידה"], ["4"]], 2)
     assert re.search(rx, "טיטולים פרימיום שלב 4")
     assert not re.search(rx, "בייביסיטר מידה +4")
+
+
+def test_size_plus_after_space():
+    import re
+    from pricemap.server.app import _size_number
+    rx = _size_number([["חיתולים"], ["מידה"], ["4"]], 2)
+    assert not re.search(rx, "טיטולים פרימיום שלב 4 + 34 יח'")
+    assert not re.search(rx, "34 טיטולים פרימיום שלב4+")
+    assert re.search(rx, "חיתולים פרימיום שלב 4, 40 יחידות")
