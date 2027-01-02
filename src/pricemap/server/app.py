@@ -955,9 +955,11 @@ def _pack_size_sql(name: str, size: str, cnt: str = "NULL::int") -> str:
     return (f"(SELECT CASE WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u AND 1.1 * u "
             f"THEN {size} * k "
             f"WHEN m IS NOT NULL AND u >= 10 AND {size} = k THEN u * k "
-            f"WHEN m IS NULL AND {size} < 400 AND {words} IS NOT NULL THEN {size} * {words} "
-            # the count other chains' names give the barcode (a cut-off name)
-            f"WHEN m IS NULL AND {size} < 400 AND {cnt} > 1 THEN {size} * {cnt} "
+            # a pack with a count ("שלישיית", "6 יח", or a count in other chains'
+            # names) but no "N*S": its size may be one unit or the whole pack,
+            # so no price per kg rather than one several times off
+            f"WHEN m IS NULL AND ({words} IS NOT NULL OR {cnt} > 1 "
+            f"OR {name} ~ '(?<![0-9.])([2-9]|1[0-9]|2[0-9]|30)\\s*(יח|יחידות)(?![א-ת])') THEN NULL "
             f"ELSE {size} END "
             f"FROM (SELECT m, "
             # one unit: the larger number ("4*140", "100*10"); litres when small
