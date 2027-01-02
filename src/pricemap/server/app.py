@@ -1176,9 +1176,12 @@ def compare_basket(
                                -- the line's other words in any chain's name of it
                                , min({lift_q}) AS lift
                         FROM products q WHERE q.item_code = c.item_code
-                        HAVING count(*) > 1) z)
-                SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
-                       p.unit_qty, x.store_id, x.agorot, p.seen_on AS price_date,
+                        HAVING count(*) > 1) z),
+                -- each product's fit, size, count... once, then its store prices
+                mp{i} AS MATERIALIZED (
+                SELECT p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
+                       p.unit_qty, p.seen_on AS price_date, p.store_ids, p.prices, p.ids,
+                       p.min_price, p.max_price,
                        (p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE) AS exact,
                        (p.plain = ANY(%(x{i})s)) AS plain_eq,
                        CASE WHEN p.plain = ANY(%(x{i})s) AND p.is_weighted IS NOT FALSE THEN 0
@@ -1193,7 +1196,11 @@ def compare_basket(
                        {VOLUME_SQL} AS vol,
                        coalesce({COUNT_SQL}, cf.cnt) AS cnt, p.own AS own_fit,
                        cf.bmed
-                FROM m{i} p LEFT JOIN cf{i} cf USING (item_code)
+                FROM m{i} p LEFT JOIN cf{i} cf USING (item_code))
+                SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
+                       p.unit_qty, x.store_id, x.agorot, p.price_date, p.exact, p.plain_eq,
+                       p.fit, p.size, p.fresh, p.vol, p.cnt, p.own_fit, p.bmed
+                FROM mp{i} p
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
                   AND x.agorot * 10 >= {PRICE_MED})""")
