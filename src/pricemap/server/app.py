@@ -1232,7 +1232,8 @@ def compare_basket(
             # "4*160 גרם": the size is one unit's, the price the pack's
             "price_per_liter_or_kg": _per_unit(
                 r["agorot"], float(r["size"]) * r["cnt"]
-                if r["size"] and r["cnt"] and re.search(r"\d\s*[*xX]\s*\d", r["item_name"] or "")
+                if r["size"] and r["cnt"] and (r["target_count"]
+                                               or re.search(r"\d\s*[*xX]\s*\d", r["item_name"] or ""))
                 else r["size"]),
             **({"fresh_by_weight": True} if r["exact"] else {}),
             # within the -25%/+30% window but not the same size: say so
