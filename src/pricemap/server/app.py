@@ -760,7 +760,9 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
                        min(p.manufacturer) AS manufacturer, min(p.quantity) AS quantity,
                        min(p.unit_qty) AS unit_qty, min({size}) AS size,
                        min(x.agorot) / 100.0 AS min_price, max(x.agorot) / 100.0 AS max_price,
-                       round(min(x.agorot) * 10.0 / NULLIF(min({_pack_size_sql("p.item_name", size)}), 0), 2)
+                       -- (the pack size once per product, not once per store row)
+                       round(min(x.agorot) * 10.0
+                             / NULLIF({_pack_size_sql("min(p.item_name)", f"min({size})")}, 0), 2)
                            AS price_per_liter_or_kg,
                        max(p.seen_on) AS price_date,
                        count(*) AS stores,
