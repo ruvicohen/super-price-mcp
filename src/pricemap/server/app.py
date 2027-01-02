@@ -531,7 +531,7 @@ def _number_forms(w: str) -> list[str]:
 def _construct_form(w: str) -> list[str]:
     """The form of a plural before another word: "חיתולים" -> "חיתולי"
     ("חיתולי בייביסיטר"), "מגבונים" -> "מגבוני". The same product."""
-    if re.fullmatch(r"[א-ת]{4,}ים", w):
+    if re.fullmatch(r"[א-ת]{3,}ים", w):
         return [w[:-1]]
     return []
 
@@ -1040,7 +1040,7 @@ def compare_basket(
                     FROM products p JOIN area_chain ac USING (chain_id)
                     WHERE p.store_ids && ac.ids AND {match}),
                 cf{i} AS MATERIALIZED (
-                    SELECT c.item_code, z.fit, z.size
+                    SELECT c.item_code, z.fit, z.size, z.cnt
                     -- names with the line only inside a word never win: skip them
                     FROM (SELECT DISTINCT item_code FROM m{i}
                           WHERE length(item_code) >= 8 AND own < 2) c
@@ -1048,7 +1048,10 @@ def compare_basket(
                         SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {rank_q} DESC) AS fit,
                                -- the size most chains give it (-1 = none): one chain's
                                -- unit fields or "30 ג" (rolls) must not set it
-                               CASE WHEN count(*) > 2 THEN barcode_size(c.item_code) END AS size
+                               CASE WHEN count(*) > 2 THEN barcode_size(c.item_code) END AS size,
+                               -- the pack count most chains' names give ("נביעות" alone
+                               -- is "מים 6*1.5" elsewhere)
+                               mode() WITHIN GROUP (ORDER BY {COUNT_SQL.replace("p.", "q.")}) AS cnt
                         FROM products q WHERE q.item_code = c.item_code
                         HAVING count(*) > 1) z)
                 SELECT {i} AS idx, p.chain_id, p.item_code, p.item_name, p.quantity, p.is_weighted,
@@ -1064,7 +1067,7 @@ def compare_basket(
                        -- sold by volume (true) or by weight (false): 230 ml of
                        -- iced coffee is not 200 g of coffee
                        {VOLUME_SQL} AS vol,
-                       {COUNT_SQL} AS cnt
+                       coalesce({COUNT_SQL}, cf.cnt) AS cnt
                 FROM m{i} p LEFT JOIN cf{i} cf USING (item_code)
                 CROSS JOIN LATERAL unnest(p.store_ids, p.prices) AS x(store_id, agorot)
                 WHERE x.store_id = ANY(p.ids) AND x.agorot > 10
@@ -1226,7 +1229,11 @@ def compare_basket(
             "item": lines[r["idx"]]["item"], "qty": q, "price": r["agorot"] / 100,
             "line_total": round(q * r["agorot"] / 100, 2), "item_name": r["item_name"],
             "item_code": r["item_code"], "size": r["size"],
-            "price_per_liter_or_kg": _per_unit(r["agorot"], r["size"]),
+            # "4*160 גרם": the size is one unit's, the price the pack's
+            "price_per_liter_or_kg": _per_unit(
+                r["agorot"], float(r["size"]) * r["cnt"]
+                if r["size"] and r["cnt"] and re.search(r"\d\s*[*xX]\s*\d", r["item_name"] or "")
+                else r["size"]),
             **({"fresh_by_weight": True} if r["exact"] else {}),
             # within the -25%/+30% window but not the same size: say so
             **({"other_size_than_line": True} if r["size"] and r["target_size"]
@@ -1332,7 +1339,8 @@ def compare_basket(
     def order(st):
         other = sum(1 for l in st["lines"] if l.get("other_size_than_line"))
         day = str(st.get("prices_date") or "")[:10].replace("-", "")
-        return (st["total"], other, -int(day) if day.isdigit() else 0)
+        # stores with old prices after the fresh ones
+        return (bool(st.get("stale")), st["total"], other, -int(day) if day.isdigit() else 0)
     full.sort(key=order)
     unsure.sort(key=order)
     for st in full + unsure + partial:
@@ -1509,8 +1517,8 @@ def compare_basket(
                  "call again with \"-word\" in that line to leave it out (\"נייר טואלט -לח\").")
     if stale_stores:
         hint += (f" {stale_stores} stores have old prices (\"stale\": true, see prices_date): "
-                 "their chain was not updated lately, so tell the user the date and that "
-                 "today's price may differ.")
+                 "their chain was not updated lately; they are ranked after the stores with "
+                 "fresh prices. Tell the user the date and that today's price may differ.")
     if any(l.get("other_size_than_line") for st in full[:10] for l in st["lines"]):
         hint += (" Lines with other_size_than_line: true are a size other than the line's "
                  "(within -25%/+30%): check them before naming a winner.")
