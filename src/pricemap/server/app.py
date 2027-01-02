@@ -1377,9 +1377,14 @@ def compare_basket(
                                     -- "size unknown" (fresh pepper vs a jar)
                                     (size IS NULL AND target_size IS NOT NULL
                                      AND NOT coalesce(is_weighted, false)),
-                                    -- the line's own size before a near one (500 g before 400 g)
-                                    (target_size IS NOT NULL AND size IS NOT NULL
+                                    -- the line's own size before a near one (500 g before
+                                    -- 400 g), when the user wrote the size
+                                    (idx = ANY(%(t_idx)s::int[]) AND size IS NOT NULL
                                      AND abs(size / target_size - 1) > 0.05),
+                                    -- with no size written, the cheapest for its size (a
+                                    -- 4*140 g tuna at 17.90 before 4*160 g at 22.90)
+                                    (CASE WHEN size > 0 AND target_size > 0
+                                          THEN agorot * target_size / size ELSE agorot END),
                                     agorot, item_name)
             , line_med AS (
                 -- the line's median over ALL matching products in the area's
