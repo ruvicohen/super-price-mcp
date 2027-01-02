@@ -1394,6 +1394,11 @@ def compare_basket(
                                     -- on a line with no size, a product named by the line's
                                     -- plural ("ביצים M") before "ביצי שוקולד"
                                     (cons AND target_size IS NULL),
+                                    -- a line with no size (toilet paper, eggs): a kind far
+                                    -- under the line's usual price (wet wipes at 7.90, cut
+                                    -- paper) only when the store has nothing else
+                                    (target_size IS NULL AND NOT coalesce(is_weighted, false)
+                                     AND agorot < 0.6 * median0),
                                     -- a cheap pick of unknown size on a line of a common
                                     -- size would go to check: another product first
                                     (size IS NULL AND target_size IS NOT NULL
