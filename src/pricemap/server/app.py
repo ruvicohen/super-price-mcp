@@ -545,6 +545,9 @@ def _construct_singular(w: str) -> list[str]:
     return []
 
 
+NO_WORDS = ("ללא", "בלי", "נטול", "נטולת", "נטולי")
+
+
 def _expand(query_text: str) -> list[list[list[str]]]:
     """Search groups. "|" separates alternatives (a row may match any group);
     in a group every word must match, and a word matches itself, itself
@@ -573,7 +576,11 @@ def _expand(query_text: str) -> list[list[list[str]]]:
         words = []
         for wn, w in enumerate(part):
             alts = [w] + ([stripped[w]] if stripped[w] != w else [])
-            for key in {w.lower(), stripped[w].lower()}:
+            # "ללא" = "נטול" = "בלי" only before another word ("ללא לקטוז"):
+            # "קפה נטול" means decaf, not "קפה ... בלי הל"
+            keys = ({w.lower(), stripped[w].lower()}
+                    if not (w in NO_WORDS and wn == len(part) - 1) else set())
+            for key in keys:
                 alts += [a for a in aliases.get(key, []) if a.lower() not in map(str.lower, alts)]
             alts += [f for f in _number_forms(w) + _construct_form(w) if f not in alts]
             if wn < len(part) - 1 and (len(part) < 2 or not part[wn + 1].isdigit()):
@@ -982,6 +989,10 @@ def add_alias(word: str, alias: str) -> dict:
         raise ToolError("word must be one word (or a phrase of up to 3 words) and alias a short text")
     if word == alias.lower():
         raise ToolError("word and alias are the same")
+    if " " in word and current_user.get() == GUEST:
+        # one wrong phrase changes many baskets, both ways
+        raise ToolError("A phrase alias needs an API key (ask the server's owner); "
+                        "one-word aliases are open to everyone.")
     pairs = [(word, alias)]
     if " " not in alias or " " in word:
         pairs.append((alias.lower(), word))

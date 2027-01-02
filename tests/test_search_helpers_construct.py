@@ -57,3 +57,11 @@ def test_phrase_alias_adds_alternative(monkeypatch):
     groups = app._expand("נייר אלומיניום")
     assert len(groups) == 2
     assert groups[1][0][0] == "רדיד"
+
+
+def test_no_words_alias_only_before_a_word(monkeypatch):
+    from pricemap.server import app
+    saved = {"נטול": ["ללא", "בלי"]}
+    monkeypatch.setattr(app, "_aliases", lambda ws: {k: v for k, v in saved.items() if k in [w.lower() for w in ws]})
+    assert "בלי" not in app._expand("קפה נטול")[0][1]
+    assert "בלי" in app._expand("קפה נטול קפאין")[0][1]
