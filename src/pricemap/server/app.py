@@ -1066,6 +1066,7 @@ def compare_basket(
     params: dict = {"chain": chain, "city": city, "store_ids": store_ids}
     lines, selects, t_idx, t_size, c_idx, c_cnt = [], [], [], [], [], []
     alias_conds: list[str] = []
+    alias_names: list[str] = []
     for i, raw in enumerate(items):
         m = BASKET_QTY.match(raw)
         qty = int(m.group(1)) if m else 1
@@ -1100,8 +1101,13 @@ def compare_basket(
         # finds the barcodes whose name in any chain has all its words.
         other = _match_sql(groups, ["q.item_name", "q.manufacturer"], params, f"bq{i}",
                            code_col="q.item_code", excludes=excludes)
+        # by another chain's product name only: a maker's name ("מחלבות")
+        # there would bring every barcode of the maker
+        other_name = _match_sql(groups, ["q.item_name"], params, f"bn{i}",
+                                code_col="q.item_code", excludes=excludes)
         lift_q = _lift_sql(groups, "q.item_name", params, f"lf{i}")
         alias_conds.append(other)  # all lines in one scan of products (alias)
+        alias_names.append(other_name)
         ai = len(alias_conds)
         # Fresh produce sold by weight and named just the line ("מלפפון",
         # "עגבניה ארוזה") wins in a store over longer names ("מלפפונים
@@ -1129,10 +1135,11 @@ def compare_basket(
                     -- found in the one scan of names (alias): by its own name, or by
                     -- another chain's name of the same barcode
                     WHERE p.store_ids && ac.ids
-                      AND p.item_code IN (SELECT item_code FROM alias WHERE hit[{ai}])
-                      AND (length(p.item_code) >= 8
-                           OR (p.chain_id, p.item_code) IN
-                              (SELECT chain_id, item_code FROM alias WHERE hit[{ai}]))),
+                      AND p.item_code IN (SELECT item_code FROM alias WHERE hit[{ai}] OR nhit[{ai}])
+                      AND ((p.chain_id, p.item_code) IN
+                              (SELECT chain_id, item_code FROM alias WHERE hit[{ai}])
+                           OR length(p.item_code) >= 8 AND p.item_code IN
+                              (SELECT item_code FROM alias WHERE nhit[{ai}]))),
                 cf{i} AS MATERIALIZED (
                     SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift
                     -- names with the line only inside a word never win: skip them
@@ -1189,7 +1196,8 @@ def compare_basket(
             -- scan of all names (each line's matches and its barcodes' names
             -- in other chains come from it)
             alias AS MATERIALIZED (
-                SELECT q.chain_id, q.item_code, ARRAY[{", ".join(alias_conds)}] AS hit
+                SELECT q.chain_id, q.item_code, ARRAY[{", ".join(alias_conds)}] AS hit,
+                       ARRAY[{", ".join(alias_names)}] AS nhit
                 FROM products q
                 WHERE {" OR ".join(alias_conds)}),
             cand AS ({" UNION ALL ".join(selects)}),
