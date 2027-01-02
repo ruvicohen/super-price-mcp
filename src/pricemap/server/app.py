@@ -1386,12 +1386,10 @@ def compare_basket(
                                      AND abs(size / target_size - 1) > 0.05),
                                     -- with no size written, the cheapest for its size (a
                                     -- 4*140 g tuna at 17.90 before 4*160 g at 22.90)
-                                    -- (on a count line only sizes near the line's: the
-                                    -- 1000 g of "פיתות 10 יח" is the whole pack)
+                                    -- (a count line compares packs of the count by
+                                    -- price: a size may be one unit or the whole pack)
                                     (CASE WHEN size > 0 AND target_size > 0
-                                               AND (idx <> ALL(%(c_idx)s::int[])
-                                                    OR size BETWEEN 0.5 * target_size
-                                                                AND 2 * target_size)
+                                               AND idx <> ALL(%(c_idx)s::int[])
                                           THEN agorot * target_size / size ELSE agorot END),
                                     agorot, item_name)
             , line_med AS (
