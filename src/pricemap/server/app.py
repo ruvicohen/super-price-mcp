@@ -1416,9 +1416,11 @@ def compare_basket(
             st["lines"][r["idx"]]["check_reason"] = (
                 "the line gives a size, and this product's size is unknown; read its item_name")
         elif r["fit"] > r["best"] and not (
-                r["idx"] in cnt_idx and r["cnt"] == r["target_count"] and r["own_fit"] <= 1):
-            # (on a pack-count line, a pack of the right count whose own name
-            # starts with the line is the product, whatever other chains call it)
+                r["idx"] in cnt_idx and r["cnt"] == r["target_count"]
+                and min(r["own_fit"], r["fit"]) <= 1):
+            # (on a pack-count line, a pack of the right count whose name, its
+            # own or most chains', has the line as a word is the product:
+            # "מאגדת 8 יופלה" is "יוגורט יופלה 8" elsewhere)
             # Other stores have a name that starts with the line ("ביצים
             # L"); here only a name that has it later ("אטריות ביצים"):
             # maybe the same product under a brand, maybe another product.

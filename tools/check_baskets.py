@@ -115,4 +115,10 @@ for items, city, checks in CASES:
         print("  ", "ok  " if ok else "FAIL", label, "" if ok or not err else err)
     if r and r["full_baskets"] and any(True for _ in checks):
         b = r["full_baskets"][0]; print("   first:", b["chain_name"], b["store_id"], b["total"], [(l["item_name"], l["price"]) for l in b["lines"]])
+for q, city in [("חלב", "חיפה"), ("שוקו", "ירושלים")]:  # broad searches once took over 40 s
+    t = time.time(); total += 1
+    try: err = "error" if rpc("tools/call", {"name": "find_products", "arguments": {"query_text": q, "city": city, "limit": 20}}, SID)[0]["result"].get("isError") else None
+    except Exception as e: err = repr(e)[:120]
+    t = time.time() - t; ok = err is None and t < 15; bad += not ok
+    print("  ", "ok  " if ok else "FAIL", f"find_products {q} {city} under 15 seconds ({t:.1f}s)", err or "")
 print(f"\n{total - bad} of {total} passed"); sys.exit(bad > 0)
