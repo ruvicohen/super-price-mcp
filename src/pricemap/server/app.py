@@ -1547,7 +1547,11 @@ def compare_basket(
             st["lines"][r["idx"]]["check"] = True
             st["lines"][r["idx"]]["check_reason"] = (
                 "one unit of this pack is another size than the line's")
-        elif ((r["idx"] in t_idx or (r["target_size"] and r["idx"] not in c_idx))
+        elif ((r["idx"] in t_idx
+               # a size most products give (not written): only a cheap pick of
+               # unknown size may be a smaller pack (bread of no size is fine)
+               or (r["target_size"] and r["idx"] not in c_idx and r.get("line_median")
+                   and r["agorot"] < 0.75 * float(r["line_median"])))
               and r["size"] is None
               and not r["is_weighted"]):
             # the line is compared at a size (given, or most products'); this
