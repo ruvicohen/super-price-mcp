@@ -945,8 +945,13 @@ def _line_size(text: str) -> tuple[str, float | None]:
 def _pack_size_sql(name: str, size: str) -> str:
     """The whole pack's size for price per liter/kg: "4*140" with size 140
     is 560 g; a size already of the whole pack (560) stays."""
+    # a count word ("רביעיית ... 140 גרם") with a one-unit size under 400 g/ml
+    words = (f"CASE WHEN {name} ~ 'רביעי' THEN 4 WHEN {name} ~ 'שלישי' THEN 3 "
+             f"WHEN {name} ~ 'שישי' THEN 6 END")
     return (f"(SELECT CASE WHEN m IS NOT NULL AND {size} BETWEEN 0.9 * u AND 1.1 * u "
-            f"THEN {size} * m[1]::numeric ELSE {size} END "
+            f"THEN {size} * m[1]::numeric "
+            f"WHEN m IS NULL AND {size} < 400 AND {words} IS NOT NULL THEN {size} * {words} "
+            f"ELSE {size} END "
             f"FROM (SELECT m, CASE WHEN m IS NOT NULL THEN m[2]::numeric * "
             f"CASE WHEN m[2]::numeric < 10 THEN 1000 ELSE 1 END END AS u "
             f"FROM regexp_match({name}, '(\\d{{1,2}})\\s*[*xX]\\s*(\\d+(?:\\.\\d+)?)') AS m) pk)")
