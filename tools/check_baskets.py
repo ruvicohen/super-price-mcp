@@ -108,6 +108,7 @@ CASES = [
     (["תפוח"], "חיפה", [("apple, no puree or yogurt", lambda r, t: none_of(names(r, 0, 5), ["פרינוק", "יוגור", "עוג", "פאוץ"]))]),
     (["תפוח"], "תל אביב", [("apples are not removed in favour of potatoes", lambda r, t: "picked" not in (r.get("ambiguous_lines") or {}).get("תפוח", {}) or none_of(names(r, 0, 5), ["אדמה", "תפו"]))]),
     (["חלב ללא לקטוז"], "חיפה", [("'ללא לקטוז' also finds 'נטול לקטוז'", lambda r, t: r["full_baskets_count"] >= 20)]),
+    (["קפה נטול"], "חולון", [("decaf, not coffee 'בלי הל'", lambda r, t: none_of(names(r, 0, 5), ["בלי הל", "אל נחלה"]))]),
     (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (["נייר טואלט", "מגבונים", "חלב", "ביצים"], "נתניה", [  # post 312: alone the line is right, with other lines the wet kind came back
    ("dry paper first, also next to other lines", lambda r, t: none_of(names(r, 0, 5), ["לח", "וואנס", "מגבונ"]))]),
