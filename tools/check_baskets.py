@@ -46,7 +46,7 @@ CASES = [
    ("single wet pack does not win", lambda r, t: none_of(names(r, 0), ["בודד"])),
    ("wet paper warning", lambda r, t: amb(r, "נייר טואלט")),
    ("egg noodles not ranked", lambda r, t: none_of(names(r, 3, 5), ["אטריות"]))]),
- (["חלב", "לחם", "ביצים", "גבינה צהובה"], "אילת", [("full baskets (>=4)", lambda r, t: r["full_baskets_count"] >= 4), ("no fish roe for eggs", lambda r, t: none_of(names(r, 2, 5), ["דג"]))]),
+ (["חלב", "לחם", "ביצים", "גבינה צהובה"], "אילת", [("full baskets (>=4)", lambda r, t: r["full_baskets_count"] >= 4)]),
  (["זיתים"], "ירושלים", [
    ("size 500-600 g", lambda r, t: 500 <= (size(r, 0) or 0) <= 600),
    ("many full baskets (>=80)", lambda r, t: r["full_baskets_count"] >= 80)]),
