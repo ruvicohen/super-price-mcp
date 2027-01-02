@@ -90,6 +90,8 @@ CASES = [
  (["טונה 4 יח", "בירה 6 יח", "חלב 3% 1 ליטר", "אורז 1 קג", "קוטג' 250", "שמן קנולה 1 ליטר", "פסטה 500"], "נתניה", [  # post 268
    ("6 x 275 ml beer does not win over 6 x 330", lambda r, t: none_of(names(r, 1, 1), ["275"])),
    ("beer unit size is 330, not 500", lambda r, t: size(r, 1) == 330)]),
+ (["טונה 4 יח"], "חולון", [("one can is 100-200 g, not 160/4", lambda r, t: 100 <= (size(r, 0) or 0) <= 200)]),
+ (["טונה 3 יח"], "תל אביב", [("one can is 60-200 g, not 80/3", lambda r, t: 60 <= (size(r, 0) or 0) <= 200)]),
  (["סבון כלים", "אורז"], "אשדוד", [("no body soap", lambda r, t: none_of(names(r, 0, 5), ["גוף"]))]),
  (TEN, "ירושלים", [
    ("fresh pepper", lambda r, t: none_of(names(r, 1, 5), NOT_FRESH_PEPPER)),

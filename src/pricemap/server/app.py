@@ -1251,18 +1251,31 @@ def compare_basket(
                 u = float(m.group(2))
                 return u * 1000 if u < 10 else u
             size, cnt = r["size"], r["cnt"]
-            if size and cnt and cnt > 1 and float(size) >= 0.75 * cnt * smallest:
+            # divide a whole-pack size only when the result is a unit size
+            # that names with "N*S" show for this line ("רביעיית" 560 -> 140);
+            # without such evidence the size stays (140 is already one can)
+            if size and cnt and cnt > 1 and any(
+                    0.8 <= float(size) / cnt / e <= 1.25 for e in smallest):
                 return float(size) / cnt
             return float(size) if size else None
-        smallest: dict = {}
+
+        def _named_unit(r):
+            m = re.search(r"(\d{1,2})\s*[*xX]\s*(\d+(?:\.\d+)?)\s*(ליטר|ל(?![א-ת]))?",
+                          r["item_name"] or "")
+            if m and (float(m.group(2)) >= 10 or m.group(3)):
+                u = float(m.group(2))
+                return u * 1000 if u < 10 else u
+            return None
+        named: dict = {}
         for r in rows:
-            if r["idx"] in c_idx and r["size"]:
-                smallest[r["idx"]] = min(smallest.get(r["idx"], float(r["size"])), float(r["size"]))
+            if r["idx"] in c_idx and _named_unit(r):
+                named.setdefault(r["idx"], set()).add(_named_unit(r))
         units: dict = {}
         for r in rows:
             if r["idx"] in c_idx and not r["is_weighted"]:
-                r["unit_size"] = _unit(r, smallest.get(r["idx"], 1e9))
-                if r["unit_size"]:
+                r["unit_size"] = _unit(r, named.get(r["idx"], set()))
+                # the line's unit from packs of the asked count only
+                if r["unit_size"] and r["cnt"] == r["target_count"] and r["size_class"] != 2:
                     units.setdefault(r["idx"], []).append(round(r["unit_size"]))
         unit_target = {i: max(set(v), key=v.count) for i, v in units.items()}
         for r in rows:
