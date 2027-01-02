@@ -573,6 +573,10 @@ def _expand(query_text: str) -> list[list[list[str]]]:
 # potatoes in one chain and watermelon in another), not real barcodes: their
 # names, sizes and counts in other chains say nothing about this product.
 SHOP_CODES = "'^729(0000000|0000999)'"
+# Other chains' names are borrowed only when two or more chains' names have
+# the line's words: one chain reusing a code for its own product ("פלפל
+# שיפקה" on an avocado's code) must not bring it in.
+BORROW_OK = "count(DISTINCT a.chain_id) >= 2"
 
 
 # A number after these words is the product's size or stage ("חיתולים מידה 5"):
@@ -759,7 +763,8 @@ def _find_rows(groups, city, chain, store_ids, limit, fuzzy, excludes=None, by_s
     other = _match_sql(groups, ["q.item_name", "q.manufacturer"], params, "q", fuzzy=fuzzy,
                        code_col="q.item_code", excludes=excludes)
     match = (f"({own} OR p.item_code IN (SELECT q.item_code FROM products q "
-             f"WHERE length(q.item_code) >= 8 AND q.item_code !~ {SHOP_CODES} AND {other}))")
+             f"WHERE length(q.item_code) >= 8 AND q.item_code !~ {SHOP_CODES} AND {other} "
+             f"GROUP BY q.item_code HAVING {BORROW_OK.replace('a.', 'q.')}))")
     # A row found only through another chain's name ranks as a side match.
     # The fit is the median over the barcode's names in every chain (the
     # worse on a tie), as in compare_basket: "ביצים דק (נודלס)" is
@@ -1175,7 +1180,8 @@ def compare_basket(
                       AND ((p.chain_id, p.item_code) IN
                               (SELECT chain_id, item_code FROM alias WHERE hit[{ai}])
                            OR length(p.item_code) >= 8 AND p.item_code !~ {SHOP_CODES} AND p.item_code IN
-                              (SELECT item_code FROM alias WHERE nhit[{ai}]))),
+                              (SELECT a.item_code FROM alias a WHERE a.nhit[{ai}]
+                               GROUP BY a.item_code HAVING {BORROW_OK}))),
                 cf{i} AS MATERIALIZED (
                     SELECT c.item_code, z.fit, z.size, z.cnt, z.bmed, z.lift, z.mname
                     -- names with the line only inside a word never win: skip them
